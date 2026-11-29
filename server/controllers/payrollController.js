@@ -361,6 +361,36 @@ exports.markPaid = async (req, res, next) => {
       where: { id: run.id },
       data: { status: "paid", paidOn: new Date() },
     });
+
+    // Paid is final: lock attendance for every employee in this month so
+    // nothing can be edited after the salary has gone out.
+    const endOfMonth = new Date(Date.UTC(run.year, run.month, 0));
+    const roster = await prisma.employee.findMany({
+      where: {
+        companyId: run.companyId,
+        joiningStatus: "joined",
+        doj: { lte: endOfMonth },
+      },
+      select: { id: true },
+    });
+    await prisma.$transaction(
+      roster.map((e) =>
+        prisma.attendanceMonth.upsert({
+          where: {
+            employeeId_year_month: { employeeId: e.id, year: run.year, month: run.month },
+          },
+          update: { locked: true },
+          create: {
+            companyId: run.companyId,
+            employeeId: e.id,
+            year: run.year,
+            month: run.month,
+            locked: true,
+          },
+        })
+      )
+    );
+
     res.json({ ok: true, status: updated.status });
   } catch (e) {
     next(e);
@@ -378,6 +408,10 @@ exports.reopen = async (req, res, next) => {
       },
     });
     if (!run) return res.status(404).json({ message: "Run not found" });
+    // once marked paid, the run is closed for good
+    if (run.status === "paid") {
+      return res.status(409).json({ message: "A paid payroll cannot be reopened" });
+    }
 
     const updated = await prisma.payrollRun.update({
       where: { id: run.id },

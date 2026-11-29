@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   ArrowLeft, Check, RotateCcw, Loader2, AlertTriangle, Upload, Eye,
-  Minus, FileText, UserMinus, Phone, Mail, Copy, Camera, PauseCircle, PlayCircle, X, Plus, Trash2,
+  Minus, FileText, UserMinus, Phone, Mail, Copy, Camera, PauseCircle, PlayCircle, X, Plus, Trash2, Pencil,
 } from "lucide-react";
 import { employeeApi, errorText, fileUrl } from "../lib/api";
 import {
@@ -12,9 +12,10 @@ import {
 } from "../data/employeeChecklist";
 import {
   Button, Card, Field, Grid, Monogram, Pill, ReadinessBar, Select, Toggle,
+  Overlay,
 } from "../components/ui";
 
-const ALLOWANCE_TYPES = ["Compensatory Allowance", "Medical Allowance", "Project Allowance", "Other Allowance"];
+const ALLOWANCE_TYPES = ["Travel Allowance", "Production Incentive", "Medical Allowance", "Other Allowance", "Compensatory Allowance", "Project Allowance"];
 function AllowancesPicker({ list, onChange }) {
   const [type, setType] = useState(ALLOWANCE_TYPES[0]);
   const [amount, setAmount] = useState("");
@@ -62,6 +63,18 @@ const TABS = [
   { id: "documents", label: "Documents" },
 ];
 
+// Auto-mode split carries the PF overrides and dropdown allowances, so they
+// reach the server and the payroll run the same way Manual mode does.
+const splitOf = (c) => ({
+  gratuityApplicable: c.gratuityApplicable,
+  pfRate: c.pfRate,
+  pfEmployerRate: c.pfEmployerRate,
+  pfUncapped: !!c.pfUncapped,
+  allowanceList: c.allowanceList || [],
+});
+
+const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
 // Seed the salary mode + editable components from the saved structure, so the
@@ -105,6 +118,7 @@ export default function EmployeeDetail() {
   const [holdOpen, setHoldOpen] = useState(false);
   const [holdReason, setHoldReason] = useState("");
   const [holdBusy, setHoldBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -163,6 +177,9 @@ export default function EmployeeDetail() {
   };
 
   async function save() {
+    if (form.pan && !PAN_RE.test(form.pan)) {
+      return toast.error("PAN must be 5 letters, 4 digits and 1 letter");
+    }
     setSaving(true);
     try {
       const { docs, company, ...body } = form;
@@ -171,6 +188,7 @@ export default function EmployeeDetail() {
       setSaved(seeded);
       setForm(clone(seeded));
       toast.success("Changes saved");
+      setEditing(false);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -277,6 +295,11 @@ export default function EmployeeDetail() {
                 </Button>
               </div>
             )}
+            {!exited && (
+              <Button variant="ghost" size="sm" onClick={() => setEditing((v) => !v)}>
+                <Pencil size={14} /> {editing ? "Stop editing" : "Edit details"}
+              </Button>
+            )}
             {exited && (
               <Button variant="accent" size="sm" onClick={reactivate}>
                 <PlayCircle size={14} /> Re-activate employee
@@ -303,12 +326,15 @@ export default function EmployeeDetail() {
         ))}
       </div>
 
-      {tab === "profile" && <ProfileTab form={form} set={set} />}
-      {tab === "employment" && <EmploymentTab form={form} set={set} />}
-      {tab === "statutory" && <StatutoryTab form={form} set={set} />}
-      {tab === "salary" && <SalaryTab form={form} set={set} />}
+      {/* registered employees are read-only until Edit details is pressed */}
+      <fieldset disabled={!editing} className="contents">
+        {tab === "profile" && <ProfileTab form={form} set={set} />}
+        {tab === "employment" && <EmploymentTab form={form} set={set} />}
+        {tab === "statutory" && <StatutoryTab form={form} set={set} />}
+        {tab === "salary" && <SalaryTab form={form} set={set} />}
+      </fieldset>
       {tab === "documents" && (
-        <DocumentsTab employeeId={form.id} form={form} applyDoc={applyDoc} />
+        <DocumentsTab employeeId={form.id} form={form} applyDoc={applyDoc} locked={!editing} />
       )}
 
       {dirty && (
@@ -316,7 +342,7 @@ export default function EmployeeDetail() {
           <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
             <span className="hidden text-sm text-slate-600 sm:inline">You have unsaved changes.</span>
             <div className="flex w-full gap-2 sm:w-auto">
-              <Button variant="ghost" onClick={() => setForm(clone(saved))} className="flex-1 sm:flex-none">
+              <Button variant="ghost" onClick={() => { setForm(clone(saved)); setEditing(false); }} className="flex-1 sm:flex-none">
                 <RotateCcw size={15} /> Discard
               </Button>
               <Button variant="accent" onClick={save} disabled={saving} className="flex-1 sm:flex-none">
@@ -329,8 +355,7 @@ export default function EmployeeDetail() {
       )}
 
       {holdOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4">
-          <div className="w-full max-w-sm rounded-xl bg-white shadow-2xl">
+        <Overlay onClose={() => setHoldOpen(false)} panelClassName="w-full rounded-t-2xl sm:max-w-sm sm:rounded-2xl">
             <header className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <h2 className="text-sm font-semibold text-navy">Hold this salary</h2>
               <button onClick={() => setHoldOpen(false)} className="rounded p-1 text-slate-400 hover:bg-slate-100">
@@ -355,8 +380,7 @@ export default function EmployeeDetail() {
                 </Button>
               </div>
             </div>
-          </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );
@@ -426,8 +450,8 @@ function ProfileTab({ form, set }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Personal details">
         <Grid>
-          <Field span={2} label="Full name" value={form.fullName} onChange={(v) => set("fullName", v)} />
-          <Field span={2} label="Father's or spouse's name" value={form.fatherSpouseName} onChange={(v) => set("fatherSpouseName", v)} />
+          <Field kind="letters" span={2} label="Full name" value={form.fullName} onChange={(v) => set("fullName", v.replace(/[^A-Za-z .'-]/g, ""))} />
+          <Field kind="letters" span={2} label="Father's or spouse's name" value={form.fatherSpouseName} onChange={(v) => set("fatherSpouseName", v.replace(/[^A-Za-z .'-]/g, ""))} />
           <Field label="Date of birth" type="date" value={form.dob} onChange={(v) => set("dob", v)} />
           <Select
             label="Gender"
@@ -448,16 +472,16 @@ function ProfileTab({ form, set }) {
       <div className="space-y-5">
         <Card title="Contact">
           <Grid>
-            <Field label="Mobile" value={form.mobile} onChange={(v) => set("mobile", v)} maxLength={10} />
+            <Field kind="digits" expect="10 digits" label="Mobile" value={form.mobile} onChange={(v) => set("mobile", v.replace(/\D/g, ""))} maxLength={10} />
             <Field label="Email" type="email" value={form.email} onChange={(v) => set("email", v)} />
-            <Field span={2} label="Address" value={form.address} onChange={(v) => set("address", v)} />
+            <Field span={2} label="Address" maxLength={150} value={form.address} onChange={(v) => set("address", v)} />
           </Grid>
         </Card>
 
         <Card title="Emergency contact">
           <Grid>
-            <Field label="Name" value={form.emergencyName} onChange={(v) => set("emergencyName", v)} />
-            <Field label="Phone" value={form.emergencyPhone} onChange={(v) => set("emergencyPhone", v)} maxLength={10} />
+            <Field kind="letters" label="Name" value={form.emergencyName} onChange={(v) => set("emergencyName", v.replace(/[^A-Za-z .'-]/g, ""))} />
+            <Field kind="digits" expect="10 digits" label="Phone" value={form.emergencyPhone} onChange={(v) => set("emergencyPhone", v.replace(/\D/g, ""))} maxLength={10} />
           </Grid>
         </Card>
       </div>
@@ -470,8 +494,7 @@ function EmploymentTab({ form, set }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Role">
         <Grid>
-          <Field
-            label="Employee code (ID)"
+          <Field kind="upper"             label="Employee code (ID)"
             value={form.employeeCode}
             onChange={(v) => set("employeeCode", v.toUpperCase())}
             hint="Must be unique within the company."
@@ -503,12 +526,6 @@ function EmploymentTab({ form, set }) {
             value={form.shiftPattern}
             onChange={(v) => set("shiftPattern", v)}
             options={[{ value: "", label: "Select" }, ...shifts]}
-          />
-          <Select
-            label="Weekly off"
-            value={form.weeklyOff || "Sunday"}
-            onChange={(v) => set("weeklyOff", v)}
-            options={["Sunday", "Saturday and Sunday", "Alternate Saturdays", "Rotational"]}
           />
           <Field
             label="Probation (months)"
@@ -566,26 +583,24 @@ function StatutoryTab({ form, set }) {
 
         <div className="mt-5 border-t border-slate-100 pt-4">
           <Grid>
-            <Field label="Aadhaar" value={form.aadhaar} onChange={(v) => set("aadhaar", v.replace(/\D/g, ""))} maxLength={12} />
-            <Field label="PAN" value={form.pan} onChange={(v) => set("pan", v.toUpperCase())} maxLength={10} />
-            <Field label="UAN" value={form.uan} onChange={(v) => set("uan", v.replace(/\D/g, ""))} maxLength={12} />
-            <Field label="ESIC IP number" value={form.esicIp} onChange={(v) => set("esicIp", v.replace(/\D/g, ""))} maxLength={17} />
+            <Field kind="digits" expect="12 digits" label="Aadhaar" value={form.aadhaar} onChange={(v) => set("aadhaar", v.replace(/\D/g, ""))} maxLength={12} />
+            <Field kind="upper" expect="5 letters, 4 digits, 1 letter" label="PAN" value={form.pan} onChange={(v) => set("pan", v.toUpperCase())} maxLength={10} />
+            <Field kind="digits" expect="12 digits" label="UAN" value={form.uan} onChange={(v) => set("uan", v.replace(/\D/g, ""))} maxLength={12} />
+            <Field kind="digits" expect="17 digits" label="ESIC IP number" value={form.esicIp} onChange={(v) => set("esicIp", v.replace(/\D/g, ""))} maxLength={17} />
           </Grid>
         </div>
 
-        <div className="mt-3 divide-y divide-slate-100">
-          <Toggle label="PF applies" checked={!!form.pfApplicable} onChange={(v) => set("pfApplicable", v)} />
-          <Toggle label="ESI applies" checked={!!form.esiApplicable} onChange={(v) => set("esiApplicable", v)} />
-          <Toggle label="Professional tax applies" checked={!!form.ptApplicable} onChange={(v) => set("ptApplicable", v)} />
-        </div>
+        <p className="mt-3 text-xs text-slate-500">
+          PF, ESI and professional tax follow the company's registrations and this employee's pay.
+        </p>
       </Card>
 
       <Card title="Bank account" desc="Salary is credited here.">
         <Grid>
           <Field span={2} label="Account holder name" value={form.bankAccountName} onChange={(v) => set("bankAccountName", v)} />
           <Field label="Bank" value={form.bankName} onChange={(v) => set("bankName", v)} />
-          <Field label="IFSC" value={form.bankIfsc} onChange={(v) => set("bankIfsc", v.toUpperCase())} maxLength={11} />
-          <Field span={2} label="Account number" value={form.bankAccountNo} onChange={(v) => set("bankAccountNo", v.replace(/\s/g, ""))} />
+          <Field kind="upper" expect="11 characters" label="IFSC" value={form.bankIfsc} onChange={(v) => set("bankIfsc", v.toUpperCase())} maxLength={11} />
+          <Field kind="digits" span={2} label="Account number" value={form.bankAccountNo} onChange={(v) => set("bankAccountNo", v.replace(/\s/g, ""))} />
         </Grid>
         <p className="mt-4 text-xs text-slate-500">
           Changing pay or PF/ESI eligibility rebuilds the salary breakup automatically.
@@ -626,7 +641,7 @@ function SalaryTab({ form, set }) {
   useEffect(() => {
     set("salaryMode", mode);
     set("salaryComponents", components);
-    set("salarySplit", { gratuityApplicable: components.gratuityApplicable });
+    set("salarySplit", splitOf(components));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, components]);
 
@@ -670,7 +685,7 @@ function SalaryTab({ form, set }) {
             await employeeApi.salaryPreview({
               companyId: form.companyId, ctcMonthly: form.ctcMonthly,
               pfApplicable: form.pfApplicable, esiApplicable: form.esiApplicable,
-              salarySplit: { gratuityApplicable: components.gratuityApplicable },
+              salarySplit: splitOf(components),
             })
           );
         }
@@ -733,6 +748,10 @@ function SalaryTab({ form, set }) {
                 When on, 4.81% of basic is set aside as gratuity and added to the CTC cost.
               </p>
             </div>
+            <AllowancesPicker
+              list={components.allowanceList}
+              onChange={(l) => setComp("allowanceList", l)}
+            />
           </div>
         ) : (
           <div className="space-y-3">
@@ -769,32 +788,6 @@ function SalaryTab({ form, set }) {
                   onChange={(v) => setComp("pfUncapped", v)} />
               </div>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {[
-                ["travel", "Travel allowance"],
-                ["incentive", "Production incentive"],
-                ["medical", "Medical allowance"],
-                ["other", "Other allowance"],
-              ].map(([key, label]) => (
-                <div key={key} className="rounded-lg border border-slate-200 p-3">
-                  <Toggle
-                    label={label}
-                    checked={!!components[`${key}Applicable`]}
-                    onChange={(v) => setComp(`${key}Applicable`, v)}
-                  />
-                  {components[`${key}Applicable`] && (
-                    <div className="mt-2">
-                      <Field
-                        label={`${label} (₹)`}
-                        type="number"
-                        value={components[key]}
-                        onChange={(v) => setComp(key, Number(v))}
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
             <AllowancesPicker
               list={components.allowanceList}
               onChange={(l) => setComp("allowanceList", l)}
@@ -810,34 +803,6 @@ function SalaryTab({ form, set }) {
                     hint="Leave 0 to use the standard 4.81% of basic." />
                 </div>
               )}
-            </div>
-            <div className="rounded-lg border border-slate-200 p-3">
-              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Recoveries / deductions</div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {[
-                  ["food", "Food"],
-                  ["transport", "Transportation"],
-                  ["uniform", "Uniform / Shoe"],
-                ].map(([key, label]) => (
-                  <div key={key} className="rounded-lg border border-slate-200 p-3">
-                    <Toggle
-                      label={label}
-                      checked={!!components[`${key}Applicable`]}
-                      onChange={(v) => setComp(`${key}Applicable`, v)}
-                    />
-                    {components[`${key}Applicable`] && (
-                      <div className="mt-2">
-                        <Field
-                          label={`${label} (₹ / month)`}
-                          type="number"
-                          value={components[key]}
-                          onChange={(v) => setComp(key, Number(v))}
-                        />
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
             </div>
           </div>
         )}
@@ -914,10 +879,9 @@ const DOC_TONE = {
 const prettySize = (b) =>
   !b ? "" : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 
-function DocumentRow({ employeeId, def, rec, applyDoc }) {
+function DocumentRow({ employeeId, def, rec, applyDoc, locked }) {
   const inputRef = useRef(null);
   const [progress, setProgress] = useState(null);
-  const meta = DOC_TONE[rec.status] || DOC_TONE.pending;
 
   async function onPick(e) {
     const file = e.target.files?.[0];
@@ -953,7 +917,7 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-slate-700">{def.label}</span>
           {def.mandatory && (
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-500">Required</span>
+            <span className="text-lg font-bold leading-none text-rose-500">*</span>
           )}
         </div>
         <div className="mt-0.5 text-xs text-slate-500">
@@ -969,7 +933,6 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
           </div>
         )}
       </div>
-      <Pill tone={meta.tone}>{meta.label}</Pill>
       <input ref={inputRef} type="file" accept=".pdf,.jpg,.jpeg,.png" onChange={onPick} className="hidden" />
       <div className="flex gap-2">
         {rec.status === "received" && rec.url && (
@@ -981,28 +944,20 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
           size="sm"
           variant={rec.status === "received" ? "subtle" : "ghost"}
           onClick={() => inputRef.current?.click()}
-          disabled={progress !== null}
+          disabled={locked || progress !== null}
         >
           {progress !== null ? (
             <><Loader2 size={13} className="animate-spin" /> {progress}%</>
           ) : (
-            <><Upload size={13} /> {rec.status === "received" ? "Replace" : "Upload"}</>
+            <><Upload size={13} /> {rec.status === "received" ? "Reupload" : "Upload"}</>
           )}
         </Button>
-        {!def.mandatory && rec.status !== "na" && (
-          <Button size="sm" variant="ghost" onClick={() => patch("na")}>
-            <Minus size={13} /> N/A
-          </Button>
-        )}
-        {rec.status === "na" && (
-          <Button size="sm" variant="ghost" onClick={() => patch("pending")}>Undo N/A</Button>
-        )}
       </div>
     </div>
   );
 }
 
-function DocumentsTab({ employeeId, form, applyDoc }) {
+function DocumentsTab({ employeeId, form, applyDoc, locked }) {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-5 py-4">
@@ -1030,6 +985,7 @@ function DocumentsTab({ employeeId, form, applyDoc }) {
                   def={d}
                   rec={form.docs?.[d.key] || { status: "pending" }}
                   applyDoc={applyDoc}
+                  locked={locked}
                 />
               ))}
             </div>

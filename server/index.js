@@ -30,7 +30,7 @@ app.use(
   cors({
     origin: allowedOrigins,
     credentials: true,
-    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   })
 );
@@ -55,8 +55,8 @@ app.use("/api/exits", requireAuth, exitRoutes);
 app.use("/api/leaves", requireAuth, leaveRoutes);
 app.use("/api/reports", requireAuth, reportRoutes);
 app.use("/api/dashboard", requireAuth, dashboardRoutes);
-app.use("/api/registers", require("./routes/registers"));
-app.use("/api/monthly-deductions", require("./routes/monthlyDeductions"));
+app.use("/api/registers", requireAuth, require("./routes/registers"));
+app.use("/api/monthly-deductions", requireAuth, require("./routes/monthlyDeductions"));
 app.use((req, res) => res.status(404).json({ message: "Route not found" }));
 
 

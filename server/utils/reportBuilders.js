@@ -126,7 +126,7 @@ async function attendanceRows(companyId, year, month) {
 
   return roster.map((e) => {
     const s = summarize(byEmp.get(e.id) || [], {
-      year, month, otHours: otByEmp.get(e.id) || 0,
+      year, month, otHours: otByEmp.get(e.id) || 0, doj: e.doj,
     });
     return {
       employeeId: e.id,
@@ -518,7 +518,7 @@ async function buildConsolidated({ scope, type, year, month }) {
     periodLabel: `All companies — ${periodLabel}`,
     company: {
       name: "All Companies",
-      legalName: "Ashwija HR Consultancy",
+      legalName: "ASHWIJA PayNexa",
       address: "",
       registrations: {},
       bank: {},

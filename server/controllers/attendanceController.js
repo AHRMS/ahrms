@@ -5,6 +5,92 @@ const {
 
 const iso = (d) => new Date(d).toISOString().slice(0, 10);
 
+const { resolvePolicy } = require("../utils/leave");
+
+const PAID_LEAVE_KEYS = ["CL", "SL", "EL", "ML"];
+
+/**
+ * Paid-leave days marked by hand or imported must fit the company's leave
+ * policy for the year, the same limit the Leaves page enforces.
+ * cells: [{ employeeId, date: 'YYYY-MM-DD', status, leaveType }]. Returns a message, or null if fine.
+ */
+async function leaveOverLimit(companyId, cells) {
+  const paid = cells.filter((c) => c.status === "PL");
+  if (!paid.length) return null;
+  const company = await prisma.company.findUnique({
+    where: { id: companyId }, select: { leavePolicy: true },
+  });
+  const policy = resolvePolicy(company?.leavePolicy);
+
+  const groups = new Map();
+  for (const c of paid) {
+    const date = String(c.date);
+    const year = Number(date.slice(0, 4));
+    const key = `${c.employeeId}|${year}|${c.leaveType}`;
+    if (!groups.has(key)) {
+      groups.set(key, { employeeId: Number(c.employeeId), year, leaveType: c.leaveType, dates: new Set() });
+    }
+    groups.get(key).dates.add(date);
+  }
+
+  for (const g of groups.values()) {
+    const existing = await prisma.leaveRecord.findMany({
+      where: { employeeId: g.employeeId, year: g.year, leaveType: g.leaveType },
+      select: { date: true },
+    });
+    const have = new Set(existing.map((r) => iso(r.date)));
+    const fresh = [...g.dates].filter((d) => !have.has(d)).length;
+    const remaining = Math.max(0, (policy[g.leaveType] || 0) - have.size);
+    if (fresh > remaining) {
+      return `Only ${remaining} ${g.leaveType} day(s) left in the leave policy. Reduce the days, or record them as Loss of Pay.`;
+    }
+  }
+  return null;
+}
+
+/** Keep leave records in step with attendance: PL creates or updates one, any other status removes it. */
+async function syncLeaveRecords(companyId, cells) {
+  for (const c of cells) {
+    const employeeId = Number(c.employeeId);
+    const date = new Date(`${c.date}T00:00:00.000Z`);
+    if (c.status === "PL") {
+      const existing = await prisma.leaveRecord.findFirst({ where: { employeeId, date } });
+      if (existing) {
+        await prisma.leaveRecord.update({
+          where: { id: existing.id },
+          data: { leaveType: c.leaveType, paid: true, year: date.getUTCFullYear() },
+        });
+      } else {
+        await prisma.leaveRecord.create({
+          data: {
+            companyId, employeeId, date,
+            leaveType: c.leaveType, paid: true,
+            reason: "Marked in attendance", year: date.getUTCFullYear(),
+          },
+        });
+      }
+    } else {
+      await prisma.leaveRecord.deleteMany({ where: { employeeId, date } });
+    }
+  }
+}
+
+// local calendar date (not UTC), so an Indian morning is not treated as yesterday
+const todayIso = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+/**
+ * Before the joining date nothing can be marked. Future days accept only
+ * paid leave applications (PL); every other status waits until the day arrives.
+ */
+function isMarkable(dateIso, dojIso, status) {
+  if (dojIso && dateIso < dojIso) return false;
+  if (dateIso > todayIso()) return status === "PL";
+  return true;
+}
+
 function monthRange(year, month) {
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month - 1, daysInMonth(year, month)));
@@ -18,7 +104,7 @@ async function rosterFor(companyId, year, month) {
     where: {
       companyId,
       joiningStatus: "joined",
-      doj: { lte: end },
+      OR: [{ doj: null }, { doj: { lte: end } }],
       // once Exit exists, also exclude those who left before the month
     },
     orderBy: [{ department: "asc" }, { fullName: "asc" }],
@@ -46,6 +132,22 @@ function otRateFor(emp, multiplier) {
   const basic = emp.salaryStructure?.basic || 0;
   const hourly = basic / (26 * 8);
   return Math.round(hourly * (multiplier ?? 2) * 100) / 100;
+}
+
+/**
+ * Employees whose attendance is locked for this month. A month counts as
+ * locked only when every person on its roster is locked, the same rule the
+ * Finalise / Reopen button uses. Stray single locks are ignored.
+ */
+async function lockedEmployeeIds(companyId, year, month) {
+  const roster = await rosterFor(companyId, year, month);
+  const rows = await prisma.attendanceMonth.findMany({
+    where: { companyId, year, month, locked: true },
+    select: { employeeId: true },
+  });
+  const lockedIds = new Set(rows.map((r) => r.employeeId));
+  const fullyLocked = roster.length > 0 && roster.every((e) => lockedIds.has(e.id));
+  return fullyLocked ? lockedIds : new Set();
 }
 
 /** Build the employee rows for one company for the month. */
@@ -90,7 +192,7 @@ async function employeesForMonth(company, year, month) {
       otRate,                                   // ₹ per OT hour (incl. multiplier)
       otAmount: Math.round(otHours * otRate),   // OT pay for the hours entered
       locked: extra?.locked || false,
-      summary: summarize(marksArray, { year, month, otHours }),
+      summary: summarize(marksArray, { year, month, otHours, doj: e.doj }),
     };
   });
 }
@@ -112,12 +214,18 @@ exports.getMonth = async (req, res, next) => {
     const total = daysInMonth(year, month);
     const days = buildDays(year, month, total);
     const employees = await employeesForMonth(company, year, month);
+    const run = await prisma.payrollRun.findUnique({
+      where: { companyId_year_month: { companyId, year, month } },
+      select: { status: true },
+    });
 
     res.json({
       companyId, year, month, totalDays: total,
       days,
       statuses: STATUS,
       employees,
+      // once salary is marked paid, attendance cannot be reopened
+      salaryPaid: run?.status === "paid",
     });
   } catch (e) {
     next(e);
@@ -172,17 +280,38 @@ exports.mark = async (req, res, next) => {
       return res.status(400).json({ message: `Unknown status "${bad.status}"` });
     }
 
-    // block edits on months already finalised
-    const lockedRows = await prisma.attendanceMonth.findMany({
-      where: {
-        companyId,
-        locked: true,
-        employeeId: { in: [...new Set(cells.map((c) => Number(c.employeeId)))] },
-      },
-    });
-    const lockedEmp = new Set(lockedRows.map((r) => r.employeeId));
+    const badLeave = cells.find((c) => c.status === "PL" && !PAID_LEAVE_KEYS.includes(c.leaveType));
+    if (badLeave) {
+      return res.status(400).json({ message: "Choose a leave type (CL, SL, EL or ML) for paid leave" });
+    }
 
-    const writes = cells
+    const empIds = [...new Set(cells.map((c) => Number(c.employeeId)))];
+    const empRows = await prisma.employee.findMany({
+      where: { id: { in: empIds } }, select: { id: true, doj: true },
+    });
+    const dojOf = new Map(empRows.map((e) => [e.id, e.doj ? iso(e.doj) : null]));
+
+    // block edits on months already finalised
+    const monthKeys = new Map();
+    cells.forEach((c) => {
+      const [y, m] = String(c.date).split("-").map(Number);
+      monthKeys.set(`${y}-${m}`, { year: y, month: m });
+    });
+    const lockedEmp = new Set();
+    for (const mk of monthKeys.values()) {
+      (await lockedEmployeeIds(companyId, mk.year, mk.month)).forEach((id) => lockedEmp.add(id));
+    }
+
+    const allowed = cells.filter((c) =>
+      isMarkable(String(c.date), dojOf.get(Number(c.employeeId)), c.status)
+    );
+    const limitMsg = await leaveOverLimit(
+      companyId,
+      allowed.filter((c) => !lockedEmp.has(Number(c.employeeId)))
+    );
+    if (limitMsg) return res.status(422).json({ message: limitMsg });
+
+    const writes = allowed
       .filter((c) => !lockedEmp.has(Number(c.employeeId)))
       .map((c) => {
         const date = new Date(`${c.date}T00:00:00.000Z`);
@@ -201,11 +330,16 @@ exports.mark = async (req, res, next) => {
       });
 
     await prisma.$transaction(writes);
+    await syncLeaveRecords(
+      companyId,
+      allowed.filter((c) => !lockedEmp.has(Number(c.employeeId)))
+    );
 
     res.json({
       ok: true,
       written: writes.length,
-      skippedLocked: cells.length - writes.length,
+      skippedLocked: allowed.length - writes.length,
+      skippedDate: cells.length - allowed.length,
     });
   } catch (e) {
     next(e);
@@ -248,6 +382,11 @@ exports.clearMonth = async (req, res, next) => {
         date: { gte: start, lte: end },
         employeeId: lockedIds.length ? { notIn: lockedIds } : undefined,
       },
+    });
+    // OT hours are part of the month's marks: clear them too, unless finalised.
+    await prisma.attendanceMonth.updateMany({
+      where: { companyId, year, month, locked: false },
+      data: { otHours: 0 },
     });
     res.json({ ok: true, cleared: result.count });
   } catch (e) {
@@ -305,16 +444,13 @@ exports.importCsv = async (req, res, next) => {
     const roster = await rosterFor(companyId, year, month);
     const byCode = new Map(roster.map((e) => [String(e.employeeCode).toUpperCase(), e]));
 
-    const locked = await prisma.attendanceMonth.findMany({
-      where: { companyId, year, month, locked: true },
-      select: { employeeId: true },
-    });
-    const lockedIds = new Set(locked.map((l) => l.employeeId));
+    const lockedIds = await lockedEmployeeIds(companyId, year, month);
 
     const cells = [];
     const unknownCodes = [];
     let invalid = 0;
     let skippedLocked = 0;
+    let skippedDate = 0;
 
     for (let r = 1; r < rows.length; r++) {
       const row = rows[r];
@@ -329,9 +465,19 @@ exports.importCsv = async (req, res, next) => {
         if (!s || s === "-") continue;               // blank = leave unmarked
         if (!isValidStatus(s)) { invalid++; continue; }
         const date = new Date(Date.UTC(year, month - 1, day));
+        if (!isMarkable(iso(date), emp.doj ? iso(emp.doj) : null, s)) { skippedDate++; continue; }
         cells.push({ employeeId: emp.id, date, status: s });
       }
     }
+
+    // imported paid leave is Casual leave, so it must fit the CL allowance
+    const importLimit = await leaveOverLimit(
+      companyId,
+      cells.map((c) => ({
+        employeeId: c.employeeId, date: iso(c.date), status: c.status, leaveType: "CL",
+      }))
+    );
+    if (importLimit) return res.status(422).json({ message: importLimit });
 
     if (cells.length) {
       await prisma.$transaction(
@@ -345,12 +491,28 @@ exports.importCsv = async (req, res, next) => {
       );
     }
 
+    // Paid leave in the file becomes Casual leave on the Leaves page. A day
+    // changed to anything else drops its leave record, as manual marking does.
+    const paidCells = cells
+      .filter((c) => c.status === "PL")
+      .map((c) => ({ employeeId: c.employeeId, date: iso(c.date), status: "PL", leaveType: "CL" }));
+    await syncLeaveRecords(companyId, paidCells);
+    const notPaid = cells.filter((c) => c.status !== "PL");
+    if (notPaid.length) {
+      await prisma.$transaction(
+        notPaid.map((c) =>
+          prisma.leaveRecord.deleteMany({ where: { employeeId: c.employeeId, date: c.date } })
+        )
+      );
+    }
+
     res.json({
       ok: true,
       marks: cells.length,
       unknownCodes: [...new Set(unknownCodes)],
       invalidCells: invalid,
       skippedLocked,
+      skippedDate,
     });
   } catch (e) {
     next(e);
@@ -431,6 +593,8 @@ exports.prefill = async (req, res, next) => {
         if (has.has(key)) continue;
         // don't mark days before the employee joined
         if (joinedAt && iso(date) < joinedAt) continue;
+        // never mark future days
+        if (iso(date) > todayIso()) continue;
 
         const status = offs.includes(date.getUTCDay()) ? "WO" : "P";
         rows.push({ companyId, employeeId: e.id, date, status });
@@ -457,6 +621,18 @@ exports.setLock = async (req, res, next) => {
     const month = Number(req.body.month);
     const locked = !!req.body.locked;
 
+    // once the salary is marked paid, the month cannot be reopened
+    if (!locked) {
+      const run = await prisma.payrollRun.findUnique({
+        where: { companyId_year_month: { companyId, year, month } },
+      });
+      if (run?.status === "paid") {
+        return res.status(409).json({
+          message: "Salary is marked as paid for this month, so attendance can't be reopened",
+        });
+      }
+    }
+
     const roster = await rosterFor(companyId, year, month);
     await prisma.$transaction(
       roster.map((e) =>
@@ -467,6 +643,14 @@ exports.setLock = async (req, res, next) => {
         })
       )
     );
+    // Reopen also clears any stale lock left on someone outside the current roster,
+    // so marks for that person are no longer refused after a reopen.
+    if (!locked) {
+      await prisma.attendanceMonth.updateMany({
+        where: { companyId, year, month },
+        data: { locked: false },
+      });
+    }
     res.json({ ok: true, locked, employees: roster.length });
   } catch (e) {
     next(e);
@@ -507,7 +691,7 @@ exports.summary = async (req, res, next) => {
     const rows = roster.map((e) => {
       const extra = monthByEmp.get(e.id);
       const s = summarize(byEmp.get(e.id) || [], {
-        year, month, otHours: extra?.otHours || 0,
+        year, month, otHours: extra?.otHours || 0, doj: e.doj,
       });
       return {
         employeeId: e.id,

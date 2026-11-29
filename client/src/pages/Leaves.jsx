@@ -6,7 +6,7 @@ import {
   RefreshCw, Building2, CalendarDays, SlidersHorizontal, Loader2, Info,
 } from "lucide-react";
 import { leaveApi, errorText } from "../lib/api";
-import { Button, Field, Grid, Modal, Monogram, Pill, Select } from "../components/ui";
+import { Button, Field, Grid, Modal, Monogram, Pill, Select, Overlay, MonthPicker } from "../components/ui";
 
 // balance colour by how much is left
 const money = (n) =>
@@ -53,6 +53,16 @@ export default function Leaves() {
     load();
   }, [load]);
 
+  // reload when the tab comes back into view, so attendance changed in
+  // another tab shows up here without a manual refresh
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") load();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [load]);
+
   const list = useMemo(() => {
     if (!data) return [];
     const q = query.trim().toLowerCase();
@@ -91,17 +101,9 @@ export default function Leaves() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex items-center rounded-lg border border-slate-300 bg-white shadow-sm">
-            <button onClick={() => setYear((y) => y - 1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-              <ChevronLeft size={16} />
-            </button>
-            <span className="min-w-16 px-3 text-center text-sm font-medium text-navy">{year}</span>
-            <button onClick={() => setYear((y) => y + 1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-              <ChevronRight size={16} />
-            </button>
-          </div>
+          <MonthPicker yearOnly year={year} month={1} onChange={(y) => setYear(y)} />
           <Button variant="ghost" onClick={() => setPolicyOpen(true)}>
-            <SlidersHorizontal size={15} /> Policy
+            <SlidersHorizontal size={15} /> Leave policy
           </Button>
           <Button variant="accent" onClick={() => setOpenEmp("pick")}>
             <Plus size={16} /> Add leave
@@ -292,11 +294,8 @@ function LeaveDrawer({ companyId, year, employees, initialEmployeeId, leaveTypes
         toDate: form.toDate || form.fromDate,
         reason: form.reason,
       });
-      toast.success(
-        `${r.added} day(s) added` +
-          (r.deductsSalary ? " — will be deducted at payroll" : "") +
-          (r.skipped ? `, ${r.skipped} skipped` : "")
-      );
+      toast.success(`${meta?.label || "Leave"} Added`);
+      if (r.deductsSalary) toast("Will be deducted at payroll");
       setForm((f) => ({ ...f, toDate: "", reason: "" }));
       await loadLedger(employeeId);
       onChanged();
@@ -358,11 +357,7 @@ function LeaveDrawer({ companyId, year, employees, initialEmployeeId, leaveTypes
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-navy/40" onClick={onClose}>
-      <div
-        className="flex h-full w-full max-w-lg flex-col bg-white shadow-2xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Overlay onClose={onClose} align="right" panelClassName="h-full w-full sm:max-w-lg">
         <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
           <div className="text-sm font-semibold text-navy">Leave record</div>
           <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100">
@@ -548,8 +543,7 @@ function LeaveDrawer({ companyId, year, employees, initialEmployeeId, leaveTypes
             </>
           )}
         </div>
-      </div>
-    </div>
+    </Overlay>
   );
 }
 

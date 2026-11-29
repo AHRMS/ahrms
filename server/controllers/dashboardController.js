@@ -13,6 +13,13 @@ const EXPIRING_REGS = [
   { key: "clra", label: "Labour Licence (CLRA)" },
 ];
 
+const emptyAttendance = () => ({
+  today: { present: 0, absent: 0 },
+  month: { present: 0, absent: 0, halfDay: 0, onLeave: 0 },
+});
+
+const emptyPay = () => ({ basic: 0, allowances: 0, deductions: 0, net: 0 });
+
 exports.overview = async (req, res, next) => {
   try {
     const now = new Date();
@@ -20,11 +27,18 @@ exports.overview = async (req, res, next) => {
     const month = now.getMonth() + 1;
     const soon = new Date(now.getTime() + 60 * 86400000); // 60-day horizon
 
-    const [companies, activeEmployees, joiners, exits, runs, held] = await Promise.all([
+    // local calendar date, same rule the attendance page uses
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const monthStart = new Date(Date.UTC(year, month - 1, 1));
+    const monthEnd = new Date(Date.UTC(year, month, 0));
+
+    const [
+      companies, activeEmployees, joiners, exits, runs, held, attRows, slips,
+    ] = await Promise.all([
       prisma.company.findMany({ include: { documents: true }, orderBy: { name: "asc" } }),
       prisma.employee.findMany({
         where: { status: "Active", joiningStatus: "joined" },
-        select: { companyId: true, ctcMonthly: true },
+        select: { id: true, companyId: true, fullName: true, employeeCode: true, ctcMonthly: true },
       }),
       prisma.employee.findMany({
         where: { joiningStatus: "in_progress" },
@@ -45,6 +59,25 @@ exports.overview = async (req, res, next) => {
         include: { company: { select: { name: true } } },
         orderBy: { fullName: "asc" },
       }),
+      // attendance marks this month for people on the active roster
+      prisma.attendanceDay.findMany({
+        where: {
+          date: { gte: monthStart, lte: monthEnd },
+          employee: { status: "Active", joiningStatus: "joined" },
+        },
+        select: { employeeId: true, companyId: true, date: true, status: true },
+      }),
+      // payslips of this month's payroll runs, for the payroll overview
+      prisma.payslip.findMany({
+        where: { run: { year, month } },
+        select: {
+          earnings: true,
+          grossEarned: true,
+          totalDeductions: true,
+          netPay: true,
+          run: { select: { companyId: true } },
+        },
+      }),
     ]);
 
     // --- per-company aggregates ---
@@ -55,6 +88,57 @@ exports.overview = async (req, res, next) => {
       ctcByCompany.set(e.companyId, (ctcByCompany.get(e.companyId) || 0) + (e.ctcMonthly || 0));
     });
     const runByCompany = new Map(runs.map((r) => [r.companyId, r]));
+
+    const attByCompany = new Map();
+    const attSlot = (id) => {
+      if (!attByCompany.has(id)) attByCompany.set(id, emptyAttendance());
+      return attByCompany.get(id);
+    };
+    attRows.forEach((r) => {
+      const s = attSlot(r.companyId);
+      const isToday = iso(r.date) === todayKey;
+      if (r.status === "P") {
+        s.month.present += 1;
+        if (isToday) s.today.present += 1;
+      } else if (r.status === "A") {
+        s.month.absent += 1;
+        if (isToday) s.today.absent += 1;
+      } else if (r.status === "HD") {
+        s.month.halfDay += 1;
+      } else if (r.status === "PL") {
+        s.month.onLeave += 1;
+      }
+    });
+
+    // today's status for every active employee, so the dashboard can list them all
+    const todayStatus = new Map();
+    attRows.forEach((r) => {
+      if (iso(r.date) === todayKey) todayStatus.set(r.employeeId, r.status);
+    });
+    const companyNameById = new Map(companies.map((c) => [c.id, c.name]));
+    const todayAttendance = activeEmployees
+      .map((e) => ({
+        id: e.id,
+        name: e.fullName,
+        code: e.employeeCode,
+        company: companyNameById.get(e.companyId) || "",
+        status: todayStatus.get(e.id) || "",
+      }))
+      .sort((a, b) => a.company.localeCompare(b.company) || a.name.localeCompare(b.name));
+
+    const payByCompany = new Map();
+    slips.forEach((p) => {
+      const id = p.run.companyId;
+      const e = p.earnings || {};
+      const gross = Number(p.grossEarned) || 0;
+      const basic = Number(e.basic) || 0;
+      const pay = payByCompany.get(id) || emptyPay();
+      pay.basic += basic;
+      pay.allowances += Math.max(gross - basic, 0);
+      pay.deductions += Number(p.totalDeductions) || 0;
+      pay.net += Number(p.netPay) || 0;
+      payByCompany.set(id, pay);
+    });
 
     const expiringLicences = [];
     let companiesWithMissingDocs = 0;
@@ -86,6 +170,7 @@ exports.overview = async (req, res, next) => {
       });
 
       const run = runByCompany.get(c.id);
+      const pay = payByCompany.get(c.id) || emptyPay();
       return {
         id: c.id,
         name: c.name,
@@ -96,6 +181,14 @@ exports.overview = async (req, res, next) => {
         missingDocs: missing.length,
         payrollStatus: run?.status || "none",
         payrollNet: run?.totalNet || 0,
+        // attendance and payroll figures for the dashboard charts
+        attendance: attByCompany.get(c.id) || emptyAttendance(),
+        payroll: {
+          basic: Math.round(pay.basic),
+          allowances: Math.round(pay.allowances),
+          deductions: Math.round(pay.deductions),
+          net: Math.round(pay.net),
+        },
       };
     });
 
@@ -144,6 +237,7 @@ exports.overview = async (req, res, next) => {
         payrollTotal: companyRows.filter((c) => c.headcount > 0).length,
       },
       companies: companyRows,
+      todayAttendance,
       attention: {
         payrollPending,
         joiners: joinersList,

@@ -22,22 +22,61 @@ const isValidStatus = (s) => STATUS_CODES.includes(s);
 
 const daysInMonth = (year, month) => new Date(year, month, 0).getDate();
 
+const isoOf = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+
+/**
+ * The days that can count for this employee in the month: from the joining
+ * date (or the 1st) up to today (or the month end). Days before joining and
+ * days still to come are neither paid nor "unmarked".
+ */
+function workingWindow(year, month, doj, today) {
+  const total = daysInMonth(year, month);
+  const ym = `${year}-${String(month).padStart(2, "0")}`;
+  const todayStr = today || new Date().toISOString().slice(0, 10);
+  const dojStr = doj ? isoOf(doj) : null;
+
+  let first = 1;
+  if (dojStr) {
+    const dojYm = dojStr.slice(0, 7);
+    if (dojYm > ym) first = total + 1;                     // joins after this month
+    else if (dojYm === ym) first = Number(dojStr.slice(8, 10));
+  }
+
+  let last = total;
+  const todayYm = todayStr.slice(0, 7);
+  if (todayYm < ym) last = 0;                              // month not started yet
+  else if (todayYm === ym) last = Number(todayStr.slice(8, 10));
+
+  return { first, last };
+}
+
 /**
  * @param marks   array of { date: 'YYYY-MM-DD', status }
- * @param year, month, totalDays
+ * @param year, month
  * @param otHours monthly overtime total
+ * @param doj     joining date; days before it are ignored
+ * @param today   'YYYY-MM-DD' override (defaults to today)
  */
-function summarize(marks, { year, month, otHours = 0 }) {
+function summarize(marks, { year, month, otHours = 0, doj = null, today = null }) {
   const total = daysInMonth(year, month);
-  const count = { P: 0, A: 0, WO: 0, H: 0, PL: 0, HD: 0, CO: 0 };
+  const { first, last } = workingWindow(year, month, doj, today);
 
-  marks.forEach((m) => {
+  // only marks inside the working window count toward pay
+  const inWindow = marks.filter((m) => {
+    if (!m.date) return true;
+    const d = Number(String(m.date).slice(8, 10));
+    return d >= first && d <= last;
+  });
+
+  const count = { P: 0, A: 0, WO: 0, H: 0, PL: 0, HD: 0, CO: 0 };
+  inWindow.forEach((m) => {
     if (count[m.status] !== undefined) count[m.status] += 1;
   });
 
   const marked =
     count.P + count.A + count.WO + count.H + count.PL + count.HD + count.CO;
-  const unmarked = Math.max(0, total - marked);
+  const eligible = Math.max(0, last - first + 1);
+  const unmarked = Math.max(0, eligible - marked);
 
   // paid portion of the month (CO keeps the day whole, like a worked WO)
   const payableDays =
@@ -80,4 +119,5 @@ module.exports = {
   daysInMonth,
   summarize,
   weeklyOffDays,
+  workingWindow,
 };

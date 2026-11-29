@@ -95,7 +95,7 @@ const WRITABLE_TEXT = [
   "bankAccountNo", "bankIfsc", "joiningStage", "notes",
 ];
 const WRITABLE_BOOL = [
-  "pfApplicable", "esiApplicable", "ptApplicable", "previousPfMember",
+  "previousPfMember",
 ];
 
 function pickWritable(body) {
@@ -225,6 +225,9 @@ exports.create = async (req, res, next) => {
 exports.update = async (req, res, next) => {
   try {
     const id = Number(req.params.id);
+    if (req.body.pan && !/^[A-Z]{5}[0-9]{4}[A-Z]$/.test(String(req.body.pan))) {
+      return res.status(400).json({ message: "PAN must be 5 letters, 4 digits and 1 letter" });
+    }
     const existing = await prisma.employee.findUnique({ where: { id } });
     if (!existing)
       return res.status(404).json({ message: "Employee not found" });
@@ -313,7 +316,7 @@ function blockers(row) {
 
   const received = new Set(
     (row.documents || [])
-      .filter((d) => d.status === "received")
+      .filter((d) => d.status === "received" || d.status === "na")
       .map((d) => d.docKey)
   );
   employeeChecklist

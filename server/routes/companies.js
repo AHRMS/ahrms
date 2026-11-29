@@ -1,6 +1,6 @@
 const express = require("express");
 const c = require("../controllers/companyController");
-const { uploadDocument } = require("../middleware/upload");
+const { uploadDocument, uploadLogo } = require("../middleware/upload");
 const { documentChecklist } = require("../utils/documentChecklist");
 
 const router = express.Router();
@@ -14,7 +14,8 @@ router.get("/:id", c.getOne);
 router.put("/:id", c.update);
 router.delete("/:id", c.remove);
 
-router.post("/:id/logo", uploadDocument.single("file"), c.uploadLogo);
+// logo: JPG or PNG only
+router.post("/:id/logo", uploadLogo.single("file"), c.uploadLogo);
 router.post(
   "/:id/documents/:docKey",
   uploadDocument.single("file"),

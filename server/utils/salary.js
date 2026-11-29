@@ -92,6 +92,11 @@ function statutory(basic, gross, compliance) {
 
 /**
  * AUTO. Work backwards from monthly cost to company.
+ *
+ * Per-employee PF overrides and dropdown allowances are kept in the structure,
+ * the same as Manual mode, so payroll, payslips and reports all see them.
+ * Allowances are fixed monthly amounts taken out of the CTC first; the rest is
+ * split into basic, HRA, conveyance and special.
  */
 function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
   const ctc = round(ctcMonthly);
@@ -99,6 +104,7 @@ function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
 
   const {
     pfApplicable = true,
+    pfEmployeeRate = 12,
     pfEmployerRate = 13,
     pfWageCeiling = 15000,
     esiApplicable = true,
@@ -106,9 +112,35 @@ function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
     esiWageLimit = 21000,
   } = compliance;
 
+  // per-employee PF overrides (same keys as Manual mode)
+  const pfRate = split.pfRate != null && split.pfRate !== "" ? Number(split.pfRate) : pfEmployeeRate;
+  const pfEmpRate = split.pfEmployerRate != null && split.pfEmployerRate !== ""
+    ? Number(split.pfEmployerRate) : pfEmployerRate;
+  const pfUncapped = !!split.pfUncapped;
+  const pfCeiling = pfUncapped ? Number.MAX_SAFE_INTEGER : pfWageCeiling;
+  const pfCompliance = {
+    ...compliance,
+    pfEmployeeRate: pfRate,
+    pfEmployerRate: pfEmpRate,
+    pfWageCeiling: pfCeiling,
+  };
+
+  // flexible allowances from the dropdown — [{ type, amount }]
+  const allowanceList = (Array.isArray(split.allowanceList) ? split.allowanceList : [])
+    .filter((a) => a && a.type && Number(a.amount) > 0)
+    .map((a) => ({ type: String(a.type), amount: round(a.amount) }));
+  const allowanceTotal = allowanceList.reduce((t, a) => t + a.amount, 0);
+
+  const common = {
+    mode: "auto",
+    pfRate, pfEmployerRate: pfEmpRate, pfUncapped,
+    allowanceList,
+    da: 0, travel: 0, incentive: 0, medical: 0, other: 0,
+  };
+
   if (ctc <= 0) {
     return {
-      mode: "auto",
+      ...common,
       ctc: 0, basic: 0, hra: 0, conveyance: 0, special: 0,
       gross: 0, employerPf: 0, employerEsi: 0, gratuity: 0,
       employeePf: 0, employeeEsi: 0, professionalTax: 0, lwf: 0,
@@ -120,9 +152,9 @@ function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
   const notes = [];
 
   const basic = round(ctc * (s.basicPct / 100));
-  const pfWage = Math.min(basic, pfWageCeiling);
+  const pfWage = Math.min(basic, pfCeiling);
 
-  const employerPf = pfApplicable ? round(pfWage * (pfEmployerRate / 100)) : 0;
+  const employerPf = pfApplicable ? round(pfWage * (pfEmpRate / 100)) : 0;
   const gratuity = s.gratuityApplicable ? round(basic * 0.0481) : 0;
 
   let gross = ctc - employerPf - gratuity;
@@ -132,13 +164,15 @@ function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
       : 0;
   gross = ctc - employerPf - gratuity - employerEsi;
 
+  // allowances come out first; HRA, conveyance and special split what is left
+  const splitGross = gross - allowanceTotal;
   const hra = round(basic * (s.hraPct / 100));
-  const conveyance = Math.min(s.conveyance, Math.max(0, gross - basic - hra));
-  const special = Math.max(0, gross - basic - hra - conveyance);
+  const conveyance = Math.min(s.conveyance, Math.max(0, splitGross - basic - hra));
+  const special = Math.max(0, splitGross - basic - hra - conveyance);
 
-  const st = statutory(basic, gross, compliance);
+  const st = statutory(basic, gross, pfCompliance);
 
-  if (pfApplicable && basic > pfWageCeiling) {
+  if (pfApplicable && !pfUncapped && basic > pfWageCeiling) {
     notes.push(
       `PF is calculated on the ceiling of ₹${pfWageCeiling.toLocaleString("en-IN")}, not full basic.`
     );
@@ -152,14 +186,14 @@ function computeBreakup(ctcMonthly, compliance = {}, split = {}) {
     notes.push(`${st.ptState} has no professional tax, so nothing is deducted.`);
   }
   if (special === 0 && gross > 0) {
-    notes.push("CTC is too low to cover basic, HRA and conveyance in full.");
+    notes.push("CTC is too low to cover basic, HRA, conveyance and allowances in full.");
   }
 
   const totalDeductions =
     st.employeePf + st.employeeEsi + st.professionalTax + st.lwf;
 
   return {
-    mode: "auto",
+    ...common,
     ctc,
     basic, hra, conveyance, special,
     gross,

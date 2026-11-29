@@ -7,7 +7,7 @@ import {
   Wallet, X,
 } from "lucide-react";
 import { payrollApi, monthlyDeductionApi, errorText } from "../lib/api";
-import { Button, Pill } from "../components/ui";
+import { Button, Pill, Overlay, MonthPicker } from "../components/ui";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -39,7 +39,7 @@ const initials = (name) =>
 const STATUS_META = {
   none: { tone: "slate", label: "Not run" },
   draft: { tone: "amber", label: "Draft" },
-  finalised: { tone: "navy", label: "Finalised" },
+  finalised: { tone: "navy", label: "Company has been Finalised" },
   paid: { tone: "green", label: "Paid" },
 };
 
@@ -81,17 +81,7 @@ export default function Salary() {
               : "All clients — run and finalise each company's payroll for the month."}
           </p>
         </div>
-        <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-          <button onClick={() => shiftMonth(-1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronLeft size={16} />
-          </button>
-          <span className="min-w-40 px-3 text-center text-sm font-semibold text-navy">
-            {MONTHS[month - 1]} {year}
-          </span>
-          <button onClick={() => shiftMonth(1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronRight size={16} />
-          </button>
-        </div>
+        <MonthPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
       </div>
 
       {boards.length === 0 ? (
@@ -255,7 +245,7 @@ function PayrollBoard({ companyId, companyName, year, month, navigate }) {
               </Button>
             </>
           )}
-          {(status === "finalised" || status === "paid") && (
+          {status === "paid" && (
             <Button variant="ghost" size="sm" onClick={() => navigate("/payslips")}>
               <FileText size={14} /> Payslips
             </Button>
@@ -324,6 +314,7 @@ function PayrollBoard({ companyId, companyName, year, month, navigate }) {
                     <th className="px-3 py-2.5 text-right font-semibold">PF</th>
                     <th className="px-3 py-2.5 text-right font-semibold">ESI</th>
                     <th className="px-3 py-2.5 text-right font-semibold">PT</th>
+                    <th className="px-3 py-2.5 text-right font-semibold">Deductions</th>
                     <th className="px-4 py-2.5 text-right font-semibold">Net pay</th>
                   </tr>
                 </thead>
@@ -368,13 +359,14 @@ function PayrollBoard({ companyId, companyName, year, month, navigate }) {
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{l.deductions.pf ? money(l.deductions.pf) : "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{l.deductions.esi ? money(l.deductions.esi) : "—"}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums text-slate-500">{l.deductions.professionalTax ? money(l.deductions.professionalTax) : "—"}</td>
+                      <td className="px-3 py-2.5 text-right font-medium tabular-nums text-rose-600">{l.deductions.total ? money(l.deductions.total) : "—"}</td>
                       <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-navy">
                         {l.onHold ? <span className="text-slate-400 line-through">{money(l.netPay)}</span> : money(l.netPay)}
                       </td>
                     </tr>
                     {openEmp === l.employeeId && (
                       <tr className="border-b border-slate-100 bg-slate-50/60">
-                        <td colSpan={11} className="px-6 py-3">
+                        <td colSpan={12} className="px-6 py-3">
                           <div className="grid gap-5 sm:grid-cols-2">
                             <div>
                               <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">Earnings</div>
@@ -422,6 +414,7 @@ function PayrollBoard({ companyId, companyName, year, month, navigate }) {
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{money(lines.reduce((s, l) => s + l.deductions.pf, 0))}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{money(lines.reduce((s, l) => s + l.deductions.esi, 0))}</td>
                     <td className="px-3 py-2.5 text-right tabular-nums text-slate-600">{money(lines.reduce((s, l) => s + l.deductions.professionalTax, 0))}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-rose-600">{money(lines.reduce((s, l) => s + (l.deductions.total || 0), 0))}</td>
                     <td className="px-4 py-2.5 text-right tabular-nums text-navy">{money(lines.reduce((s, l) => s + l.netPay, 0))}</td>
                   </tr>
                 </tfoot>
@@ -490,6 +483,8 @@ function MonthlyDeductionsModal({ companyId, companyName, year, month, onClose, 
           food: Number(r.food) || 0,
           transport: Number(r.transport) || 0,
           uniform: Number(r.uniform) || 0,
+          loan: Number(r.loan) || 0,
+          advance: Number(r.advance) || 0,
           note: r.note || "",
         }))
       );
@@ -508,8 +503,7 @@ function MonthlyDeductionsModal({ companyId, companyName, year, month, onClose, 
   const num = "w-24 rounded-md border border-slate-300 px-2 py-1 text-right text-sm tabular-nums outline-none focus:border-navy focus:ring-2 focus:ring-navy/15 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none";
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4" onClick={onClose}>
-      <div className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+    <Overlay onClose={onClose} panelClassName="max-h-[90vh] w-full rounded-t-2xl sm:max-w-3xl sm:rounded-2xl">
         <header className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-semibold text-navy">
@@ -576,7 +570,6 @@ function MonthlyDeductionsModal({ companyId, companyName, year, month, onClose, 
             </Button>
           </div>
         </footer>
-      </div>
-    </div>
+    </Overlay>
   );
 }

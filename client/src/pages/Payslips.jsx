@@ -5,7 +5,7 @@ import {
   AlertTriangle, RefreshCw, Building2, Package, Lock,
 } from "lucide-react";
 import { payslipApi, errorText } from "../lib/api";
-import { Button, Pill } from "../components/ui";
+import { Button, Pill, Overlay, MonthPicker } from "../components/ui";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -61,17 +61,7 @@ export default function Payslips() {
               : "All clients — every company's payslips for the month, in one place."}
           </p>
         </div>
-        <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-          <button onClick={() => shiftMonth(-1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronLeft size={16} />
-          </button>
-          <span className="min-w-40 px-3 text-center text-sm font-semibold text-navy">
-            {MONTHS[month - 1]} {year}
-          </span>
-          <button onClick={() => shiftMonth(1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronRight size={16} />
-          </button>
-        </div>
+        <MonthPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
       </div>
 
       {boards.length === 0 ? (
@@ -92,8 +82,7 @@ export default function Payslips() {
 
       {/* shared preview drawer */}
       {preview && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-navy/40" onClick={() => setPreview(null)}>
-          <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <Overlay onClose={() => setPreview(null)} align="right" panelClassName="h-full w-full sm:max-w-2xl">
             <header className="flex items-center justify-between border-b border-slate-200 px-5 py-3">
               <div className="flex items-center gap-2 text-sm font-medium text-navy">
                 <FileText size={16} /> {preview.name} — payslip
@@ -109,8 +98,7 @@ export default function Payslips() {
               </div>
             </header>
             <iframe title="payslip" src={payslipApi.pdfUrl(preview.payslipId)} className="flex-1" />
-          </div>
-        </div>
+        </Overlay>
       )}
     </div>
   );
@@ -203,6 +191,14 @@ function PayslipBoard({ companyId, companyName, year, month, navigate, onPreview
         </div>
       ) : loading ? (
         <div className="m-4 h-32 animate-pulse rounded-xl bg-slate-100" />
+      ) : data?.exists && status !== "paid" ? (
+        <div className="px-5 py-8 text-center text-sm text-slate-400">
+          <FileText size={22} className="mx-auto mb-2 text-slate-300" />
+          Payslips open once the salary is marked as paid.{" "}
+          <button onClick={() => navigate("/salary")} className="font-medium text-navy underline">
+            Go to Salary
+          </button>
+        </div>
       ) : !data?.exists ? (
         <div className="flex flex-wrap items-center gap-2 px-5 py-8 text-center text-sm text-slate-400">
           <div className="mx-auto">

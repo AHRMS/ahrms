@@ -11,7 +11,7 @@ export const employeeChecklist = [
   { key: "bankProof",   label: "Cancelled cheque / passbook page",  group: "Banking",     mandatory: true,  hint: "Name, account number and IFSC must be legible" },
   { key: "form11",      label: "Form 11 — PF declaration",          group: "Statutory",   mandatory: true,  hint: "Declares any earlier EPF membership" },
   { key: "form2",       label: "Form 2 — PF nomination",            group: "Statutory",   mandatory: false, hint: "Nominee for PF and pension" },
-  // { key: "esicForm1",   label: "ESIC declaration Form 1",           group: "Statutory",   mandatory: false, hint: "Only where ESI applies" },
+  { key: "esicForm1",   label: "ESIC declaration Form 1",           group: "Statutory",   mandatory: false, hint: "Only where ESI applies" },
   { key: "offerLetter", label: "Signed appointment letter",         group: "Appointment", mandatory: true,  hint: "Counter-signed copy" },
   { key: "medical",     label: "Medical fitness certificate",       group: "Appointment", mandatory: false, hint: "Required for factory workers" },
   { key: "police",      label: "Police verification",               group: "Appointment", mandatory: false, hint: "Common for security and facility roles" },
@@ -21,12 +21,14 @@ export const employeeGroups = [
   "Identity", "Background", "Banking", "Statutory", "Appointment",
 ];
 
+// Order of the joining tabs. Each tab opens only once the one before it is complete.
 export const STAGES = [
-  { id: "personal",   label: "Personal",        short: "Personal" },
-  { id: "employment", label: "Role and pay",    short: "Role" },
-  { id: "statutory",  label: "Statutory and bank", short: "Statutory" },
-  { id: "documents",  label: "Documents",       short: "Documents" },
-  { id: "review",     label: "Review",          short: "Review" },
+  { id: "personal",   label: "Profile",            short: "Profile" },
+  { id: "employment", label: "Employment",         short: "Employment" },
+  { id: "statutory",  label: "Statutory & bank",   short: "Statutory" },
+  { id: "salary",     label: "Salary",             short: "Salary" },
+  { id: "documents",  label: "Documents",          short: "Documents" },
+  { id: "review",     label: "Review",             short: "Review" },
 ];
 
 export const stageIndex = (id) =>
@@ -80,7 +82,10 @@ export function pendingItems(e) {
   if (e.pfApplicable) need(e.uan, "UAN");
 
   employeeChecklist
-    .filter((d) => d.mandatory && e.docs?.[d.key]?.status !== "received")
+    .filter(
+      (d) =>
+        d.mandatory && !["received", "na"].includes(e.docs?.[d.key]?.status)
+    )
     .forEach((d) => list.push(d.label));
 
   return list;

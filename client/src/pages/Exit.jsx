@@ -170,7 +170,7 @@ export default function Exit() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500">
+              <tr className="bg-navy text-left text-[11px] uppercase tracking-wide text-white/85">
                 <th className="px-5 py-3 font-semibold">Employee</th>
                 {scope === "all" && <th className="px-5 py-3 font-semibold">Company</th>}
                 <th className="px-5 py-3 font-semibold">Type</th>

@@ -17,6 +17,7 @@ import Exit from "./pages/Exit";
 import ExitDetail from "./pages/ExitDetail";
 import Reports from "./pages/Reports";
 
+
 function Protected({ children }) {
   const { user, loading } = useAuth();
   if (loading) {
@@ -42,6 +43,7 @@ export default function App() {
         }
       >
         <Route index element={<Dashboard />} />
+        
         <Route path="companies" element={<Companies />} />
         <Route path="companies/:id" element={<CompanyDetail />} />
         <Route path="employees" element={<Employees />} />

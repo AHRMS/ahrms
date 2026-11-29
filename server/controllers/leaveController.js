@@ -254,7 +254,9 @@ exports.add = async (req, res, next) => {
     );
     if (!toApply.length) {
       return res.status(422).json({
-        message: "Those dates already have leave, or fall in a finalised (locked) month",
+        message: dates.every((d) => taken.has(iso(d)))
+          ? "Already Leave Applied for this date"
+          : "This month is finalised, so leave cannot be added for these dates",
       });
     }
 

@@ -124,9 +124,11 @@ function runPayslip(structure = {}, attendance = {}, compliance = {}, options = 
   // fixed recoveries carried on the structure (food / transport / uniform),
   // overridden by a month-specific entry when one is supplied for this run.
   const md = options.monthlyDeduction; // { food, transport, uniform, loan, advance } | undefined
-  const foodDeduction = md ? (md.food || 0) : (structure.foodDeduction || 0);
-  const transportDeduction = md ? (md.transport || 0) : (structure.transportDeduction || 0);
-  const uniformDeduction = md ? (md.uniform || 0) : (structure.uniformDeduction || 0);
+  // Recoveries are entered per month on the Salary page only; nothing is
+  // carried over from the employee's structure.
+  const foodDeduction = md ? (md.food || 0) : 0;
+  const transportDeduction = md ? (md.transport || 0) : 0;
+  const uniformDeduction = md ? (md.uniform || 0) : 0;
   const loanDeduction = md ? (md.loan || 0) : 0;
   const advanceDeduction = md ? (md.advance || 0) : 0;
   const otherRecoveries = foodDeduction + transportDeduction + uniformDeduction + loanDeduction + advanceDeduction;

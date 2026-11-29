@@ -128,7 +128,7 @@ export default function ExitDetail() {
   async function save(nextStage) {
     setSaving(true);
     try {
-      const body = {
+      const body = done ? { notes: form.notes } : {
         stage: nextStage || form.stage,
         exitType: form.exitType,
         reason: form.reason,
@@ -261,7 +261,7 @@ export default function ExitDetail() {
             return (
               <li key={s.id}>
                 <button
-                  onClick={() => !done && setStage(s.id)}
+                  onClick={() => setStage(s.id)}
                   className={`relative w-full px-4 py-3.5 text-left transition ${
                     state === "current" ? "bg-navy/5" : "hover:bg-slate-50"
                   }`}
@@ -291,17 +291,21 @@ export default function ExitDetail() {
       </nav>
 
       {stage === "initiated" && (
-        <DetailsStage form={form} set={set} />
+        <DetailsStage form={form} set={set} locked={done} saving={saving} onSaveNotes={() => save()} />
       )}
       {stage === "clearance" && (
-        <ClearanceStage form={form} setClear={setClear} cleared={clearedCount} total={CLEARANCE.length} />
+        <fieldset disabled={done} className="contents">
+          <ClearanceStage form={form} setClear={setClear} cleared={clearedCount} total={CLEARANCE.length} />
+        </fieldset>
       )}
       {stage === "settlement" && (
-        <SettlementStage
-          form={form} set={set} net={net}
-          totalEarnings={totalEarnings} totalDeductions={totalDeductions}
-          leaveBalance={leaveBalance} setLeaveBalance={setLeaveBalance} onSuggest={suggest}
-        />
+        <fieldset disabled={done} className="contents">
+          <SettlementStage
+            form={form} set={set} net={net}
+            totalEarnings={totalEarnings} totalDeductions={totalDeductions}
+            leaveBalance={leaveBalance} setLeaveBalance={setLeaveBalance} onSuggest={suggest}
+          />
+        </fieldset>
       )}
       {stage === "completed" && (
         <CompleteStage
@@ -321,24 +325,6 @@ export default function ExitDetail() {
               {saving ? "Saving…" : "Save and continue"} <ArrowRight size={15} />
             </Button>
           )}
-        </div>
-      )}
-
-      {/* unsaved bar */}
-      {dirty && !done && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-64">
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
-            <span className="hidden text-sm text-slate-600 sm:inline">You have unsaved changes.</span>
-            <div className="flex w-full gap-2 sm:w-auto">
-              <Button variant="ghost" onClick={() => setForm(clone(saved))} className="flex-1 sm:flex-none">
-                <RotateCcw size={15} /> Discard
-              </Button>
-              <Button variant="accent" onClick={() => save()} disabled={saving} className="flex-1 sm:flex-none">
-                {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                {saving ? "Saving…" : "Save changes"}
-              </Button>
-            </div>
-          </div>
         </div>
       )}
 
@@ -383,9 +369,10 @@ export default function ExitDetail() {
 
 /* -------------------------------------------------------------- stages */
 
-function DetailsStage({ form, set }) {
+function DetailsStage({ form, set, locked, saving, onSaveNotes }) {
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
+    <div className="space-y-5">
+    <fieldset disabled={locked} className="grid gap-5 lg:grid-cols-2">
       <Card title="Exit details">
         <Grid>
           <Select
@@ -421,12 +408,25 @@ function DetailsStage({ form, set }) {
             auto-calculated on the Settlement step.
           </p>
         )}
+      </Card>
+    </fieldset>
+
+      <Card
+        title="Internal notes"
+        desc={locked ? "This exit is completed. Notes can still be updated." : undefined}
+      >
         <Field
-          className="mt-4"
           label="Internal notes"
           value={form.notes}
           onChange={(v) => set("notes", v)}
         />
+        {locked && (
+          <div className="mt-4 flex justify-end">
+            <Button variant="primary" disabled={saving} onClick={onSaveNotes}>
+              {saving ? "Saving…" : "Save notes"}
+            </Button>
+          </div>
+        )}
       </Card>
     </div>
   );

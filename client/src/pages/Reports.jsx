@@ -6,7 +6,7 @@ import {
   CalendarDays, Users, TrendingUp,
 } from "lucide-react";
 import { reportApi, registersApi, employeeApi, errorText } from "../lib/api";
-import { Button, Pill } from "../components/ui";
+import { Button, MonthPicker, Pill } from "../components/ui";
 
 const MONTHS = [
   "January", "February", "March", "April", "May", "June",
@@ -157,27 +157,9 @@ export default function Reports() {
             ))}
           </div>
           {scope === "monthly" ? (
-            <div className="flex items-center rounded-md border border-slate-300 bg-white">
-              <button onClick={() => shiftMonth(-1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-                <ChevronLeft size={16} />
-              </button>
-              <span className="min-w-36 px-3 text-center text-sm font-medium text-navy">
-                {MONTHS[month - 1]} {year}
-              </span>
-              <button onClick={() => shiftMonth(1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-                <ChevronRight size={16} />
-              </button>
-            </div>
+            <MonthPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
           ) : (
-            <div className="flex items-center rounded-md border border-slate-300 bg-white">
-              <button onClick={() => setYear((y) => y - 1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-                <ChevronLeft size={16} />
-              </button>
-              <span className="min-w-16 px-3 text-center text-sm font-medium text-navy">{year}</span>
-              <button onClick={() => setYear((y) => y + 1)} className="px-2 py-1.5 text-slate-500 hover:text-navy">
-                <ChevronRight size={16} />
-              </button>
-            </div>
+            <MonthPicker yearOnly year={year} month={1} onChange={(y) => setYear(y)} />
           )}
 
           {individualOk && (
@@ -198,9 +180,9 @@ export default function Reports() {
         </div>
       </div>
 
-      <div className="grid gap-5 lg:grid-cols-[260px_1fr]">
+      <div className="grid min-w-0 gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
         {/* report picker */}
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5 rounded-xl border border-slate-200 bg-white p-2 lg:self-start">
           {list.map((r) => {
             const meta = INFO[r.id] || {};
             const Icon = meta.icon || FileText;

@@ -1,83 +1,57 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Outlet, NavLink, useNavigate, useLocation } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
-  LayoutDashboard, Building2, Users, CalendarCheck, CalendarOff,
+  LayoutDashboard, Building2, Users, CalendarOff, Clock,
   Wallet, FileText, UserPlus, UserMinus, BarChart3, LogOut, KeyRound, X,
-  ChevronDown, ChevronsUpDown, Menu,
+  Menu, ChevronsUpDown, Calendar,
 } from "lucide-react";
 import { companyApi, authApi, errorText } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { Overlay } from "../components/ui";
 
-// grouped navigation for a clearer hierarchy
-const navGroups = [
+const navItems = [
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true },
+  { to: "/companies", label: "Companies", icon: Building2 },
   {
-    label: null,
-    items: [{ to: "/", label: "Dashboard", icon: LayoutDashboard, end: true }],
-  },
-  {
-    label: "People",
-    items: [
-      { to: "/companies", label: "Companies", icon: Building2 },
-      { to: "/employees", label: "Employees", icon: Users },
+    to: "/employees", label: "Employee Management", icon: Users,
+    children: [
       { to: "/joining", label: "Joining", icon: UserPlus },
       { to: "/exit", label: "Exit", icon: UserMinus },
     ],
   },
-  {
-    label: "Payroll",
-    items: [
-      { to: "/attendance", label: "Attendance", icon: CalendarCheck },
-      { to: "/leaves", label: "Leaves", icon: CalendarOff },
-      { to: "/salary", label: "Salary", icon: Wallet },
-      { to: "/payslips", label: "Payslips", icon: FileText },
-    ],
-  },
-  {
-    label: "Insights",
-    items: [{ to: "/reports", label: "Reports", icon: BarChart3 }],
-  },
+  { to: "/attendance", label: "Attendance Management", icon: Clock },
+  { to: "/salary", label: "Payroll Management", icon: Wallet },
+  { to: "/leaves", label: "Leave Management", icon: CalendarOff },
+  { to: "/payslips", label: "Payslips", icon: FileText },
+  { to: "/reports", label: "Reports", icon: BarChart3 },
 ];
 
-const initials = (s) =>
-  (s || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+// header title and subtitle for each section
+const PAGE_TITLES = [
+  ["/companies", "Companies", "Client firms whose payroll runs through PayNexa"],
+  ["/employees", "Employee Management", "Everyone on payroll across client companies"],
+  ["/joining", "Joining", "New joiners and their documents"],
+  ["/exit", "Exit", "Clearance and full & final settlement"],
+  ["/attendance", "Attendance Management", "Mark and review monthly attendance"],
+  ["/salary", "Payroll Management", "Run, finalise and mark salary paid"],
+  ["/leaves", "Leave Management", "Leave applications and balances"],
+  ["/payslips", "Payslips", "Download and send monthly payslips"],
+  ["/reports", "Reports", "Statutory and management reports"],
+  ["/settings", "Settings", "Company profile and system preferences"],
+];
 
-// Drop your logo at client/public/logo.png and it appears everywhere below.
-// Until then, each spot falls back to its letter/initials automatically.
-const LOGO_SRC = "/logo.png";
-function Logo({ size, rounded = "rounded-xl", fallbackClass = "", children }) {
-  const [broken, setBroken] = useState(false);
-  const style = { width: size, height: size };
-  if (broken) {
-    return (
-      <div style={style} className={`grid shrink-0 place-items-center ${rounded} ${fallbackClass}`}>
-        {children}
-      </div>
-    );
-  }
-  return (
-    <img
-      src={LOGO_SRC}
-      alt="AHRMS"
-      onError={() => setBroken(true)}
-      style={style}
-      className={`shrink-0 bg-white object-contain p-0.5 ${rounded}`}
-    />
-  );
-}
-
-const todayLabel = new Date().toLocaleDateString("en-IN", {
-  weekday: "short", day: "numeric", month: "short", year: "numeric",
-});
+// one letter only, so "Ashwija Admin" shows "A"
+const initials = (s) => (s || "?").trim().charAt(0).toUpperCase();
 
 export default function DashboardLayout() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, logout } = useAuth();
   const [companies, setCompanies] = useState([]);
   const [companyId, setCompanyId] = useState(null);
   const [pwOpen, setPwOpen] = useState(false);
   const [navOpen, setNavOpen] = useState(false); // mobile sidebar
-  const location = useLocation();
 
   // close the mobile sidebar whenever the route changes
   useEffect(() => {
@@ -91,7 +65,6 @@ export default function DashboardLayout() {
       .then((rows) => {
         if (!alive) return;
         setCompanies(rows);
-        setCompanyId((id) => (id === undefined ? null : id)); // default: All companies
       })
       .catch(() => {});
     return () => { alive = false; };
@@ -103,31 +76,45 @@ export default function DashboardLayout() {
   }
 
   const selected = companies.find((c) => c.id === companyId) || null;
+  const isHome = location.pathname === "/";
+  const page = PAGE_TITLES.find(([p]) => location.pathname.startsWith(p));
+  const firstName = (user?.name || "Admin").split(" ")[0];
+
+  const today = new Date();
+  const dateLabel = today.toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+  const weekday = today.toLocaleDateString("en-GB", { weekday: "short" });
 
   return (
-    <div className="min-h-screen bg-[#eef2f7]">
+    <div className="min-h-screen bg-[#f3f6fb]">
       {/* ------------------------------------------- mobile backdrop */}
       {navOpen && (
-        <div
-          className="fixed inset-0 z-30 bg-navy/50 lg:hidden"
-          onClick={() => setNavOpen(false)}
-        />
+        <div className="fixed inset-0 z-30 bg-[#0b2545]/50 backdrop-blur-[2px] lg:hidden" onClick={() => setNavOpen(false)} />
       )}
 
       {/* ---------------------------------------------------------- sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-gradient-to-b from-[#1e3a6b] to-[#0e1f3d] text-white transition-transform duration-200 lg:z-30 lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col overflow-hidden bg-gradient-to-b from-[#0b2545] via-[#0a1f3d] to-[#061a33] text-white shadow-2xl shadow-[#0b2545]/40 transition-transform duration-200 lg:z-30 lg:translate-x-0 ${
           navOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
+        {/* soft glow */}
+        <div className="pointer-events-none absolute -right-24 -top-24 h-56 w-56 rounded-full bg-teal-400/15 blur-3xl" />
+
         {/* brand */}
-        <div className="flex items-center gap-3 px-5 py-5">
-          <Logo size={40} rounded="rounded-xl" fallbackClass="bg-amber font-black text-navy shadow-lg shadow-amber/20">
-            A
-          </Logo>
-          <div className="leading-tight">
-            <div className="text-base font-bold tracking-wide">AHRMS</div>
-            <div className="text-[11px] text-white/55">Ashwija HR Consultancy</div>
+        <div className="relative flex items-center gap-3 border-b border-white/10 px-5 py-3">
+          <div className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-xl bg-white/95 p-1.5 ring-1 ring-white/20">
+            <img
+              src="/logo.png"
+              alt=""
+              onError={(e) => { e.currentTarget.style.display = "none"; }}
+              className="h-full w-full object-contain"
+            />
+          </div>
+          <div className="min-w-0 leading-none">
+            <div className="text-xs font-bold tracking-[0.22em] text-white/90">ASHWIJA</div>
+            <div className="mt-1 bg-gradient-to-r from-teal-300 to-teal-400 bg-clip-text text-xl font-black text-transparent">
+              PayNexa
+            </div>
           </div>
           <button
             onClick={() => setNavOpen(false)}
@@ -139,112 +126,131 @@ export default function DashboardLayout() {
         </div>
 
         {/* nav */}
-        <nav className="flex-1 overflow-y-auto px-3 pb-4">
-          {navGroups.map((group, gi) => (
-            <div key={gi} className="mb-3">
-              {group.label && (
-                <div className="px-3 pb-1.5 pt-2 text-[10px] font-semibold uppercase tracking-widest text-white/35">
-                  {group.label}
-                </div>
-              )}
-              {group.items.map(({ to, label, icon: Icon, end }) => (
+        <nav className="relative min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40">Menu</div>
+          <div className="space-y-1">
+            {navItems.map(({ to, label, icon: Icon, end, children }) => (
+              <Fragment key={to}>
                 <NavLink
-                  key={to}
                   to={to}
                   end={end}
                   className={({ isActive }) =>
-                    `relative mb-0.5 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${
+                    `group flex items-center gap-3 rounded-xl px-3 py-2 text-[13px] leading-snug transition ${
                       isActive
-                        ? "bg-white/10 font-semibold text-white"
-                        : "text-white/65 hover:bg-white/5 hover:text-white"
+                        ? "bg-gradient-to-r from-teal-500 to-teal-400 font-semibold text-white shadow-lg shadow-teal-500/25"
+                        : "text-white/75 hover:bg-white/[0.06] hover:text-white"
                     }`
                   }
                 >
-                  {({ isActive }) => (
-                    <>
-                      {isActive && (
-                        <span className="absolute left-0 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-amber" />
-                      )}
-                      <Icon size={17} className={isActive ? "text-amber" : ""} />
-                      {label}
-                    </>
-                  )}
+                  <Icon size={17} className="shrink-0" />
+                  <span className="min-w-0 break-words">{label}</span>
                 </NavLink>
-              ))}
-            </div>
-          ))}
+                {children && (
+                  <div className="ml-6 space-y-1 border-l border-white/10 pl-2">
+                    {children.map((c) => (
+                      <NavLink
+                        key={c.to}
+                        to={c.to}
+                        className={({ isActive }) =>
+                          `flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-[13px] leading-snug transition ${
+                            isActive
+                              ? "bg-white/10 font-semibold text-teal-300"
+                              : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+                          }`
+                        }
+                      >
+                        <c.icon size={15} className="shrink-0" />
+                        <span className="min-w-0 break-words">{c.label}</span>
+                      </NavLink>
+                    ))}
+                  </div>
+                )}
+              </Fragment>
+            ))}
+          </div>
         </nav>
 
-        {/* user footer */}
-        <div className="border-t border-white/10 p-3">
-          <div className="mb-2 flex items-center gap-3 rounded-lg bg-white/5 px-3 py-2.5">
-            <Logo size={36} rounded="rounded-full" fallbackClass="bg-amber text-sm font-bold text-navy">
+        {/* account */}
+        <div className="relative border-t border-white/10 px-3 pb-3 pt-10">
+          <div className="flex items-center gap-3 rounded-xl bg-white/[0.05] p-3 ring-1 ring-inset ring-white/10">
+            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-teal-300 to-teal-500 text-xs font-bold text-[#0b2545]">
               {initials(user?.name || user?.email)}
-            </Logo>
-            <div className="min-w-0">
-              <div className="truncate text-sm font-medium text-white">{user?.name || "Admin"}</div>
-              <div className="truncate text-[11px] text-white/50">{user?.email}</div>
+            </div>
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="truncate text-sm font-semibold">{user?.name || "Admin"}</div>
+              <div className="truncate text-[11px] text-white/55">{user?.email || ""}</div>
             </div>
           </div>
-          <button
-            onClick={() => setPwOpen(true)}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-white/65 transition hover:bg-white/5 hover:text-white"
-          >
-            <KeyRound size={15} /> Change password
-          </button>
-          <button
-            onClick={doLogout}
-            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-white/65 transition hover:bg-white/5 hover:text-white"
-          >
-            <LogOut size={15} /> Logout
-          </button>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              onClick={() => setPwOpen(true)}
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-white/75 transition hover:bg-white/10 hover:text-white"
+            >
+              <KeyRound size={14} /> Password
+            </button>
+            <button
+              onClick={doLogout}
+              className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-white/75 transition hover:bg-rose-500/20 hover:text-rose-200"
+            >
+              <LogOut size={14} /> Logout
+            </button>
+          </div>
+        </div>
+
+        {/* tagline on teal wave */}
+        <div className="relative h-12 shrink-0">
+          <svg viewBox="0 0 240 110" preserveAspectRatio="none" className="absolute inset-x-0 bottom-0 h-full w-full">
+            <path d="M0 60 C 60 20, 150 100, 240 50 L240 110 L0 110 Z" fill="#14b8a6" opacity="0.3" />
+            <path d="M0 80 C 80 50, 160 100, 240 75 L240 110 L0 110 Z" fill="#14b8a6" opacity="0.6" />
+          </svg>
         </div>
       </aside>
 
       {/* ---------------------------------------------------- main column */}
       <div className="flex min-h-screen min-w-0 flex-col lg:pl-64">
-        <header className="sticky top-0 z-20 flex h-16 items-center gap-3 border-b border-slate-200/70 bg-white/85 px-4 backdrop-blur sm:px-6">
-          {/* hamburger — mobile only */}
+        <header className="sticky top-0 z-20 flex min-h-[68px] flex-wrap items-center gap-3 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6">
+          {/* hamburger, mobile only */}
           <button
             onClick={() => setNavOpen(true)}
-            className="-ml-1 rounded-lg p-2 text-navy hover:bg-slate-100 lg:hidden"
+            className="-ml-1 rounded-lg p-2 text-[#0b2545] transition hover:bg-slate-100 lg:hidden"
             aria-label="Open menu"
           >
             <Menu size={22} />
           </button>
 
-          {/* company selector */}
-          {companies.length > 0 ? (
-            <div className="relative min-w-0 flex-1 sm:flex-none">
-              <Building2 size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-navy/60" />
-              <select
-                value={companyId ?? "all"}
-                onChange={(e) =>
-                  setCompanyId(e.target.value === "all" ? null : Number(e.target.value))
-                }
-                className="w-full appearance-none rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-9 text-sm font-semibold text-navy shadow-sm outline-none transition hover:border-navy/30 focus:border-navy focus:ring-2 focus:ring-navy/15 sm:w-auto"
-              >
-                <option value="all">All companies</option>
-                {companies.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </select>
-              <ChevronsUpDown size={14} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            </div>
-          ) : (
-            <span className="text-sm text-slate-400">No companies yet</span>
-          )}
+          <div className="min-w-0 pr-2">
+            <h1 className="truncate text-lg font-bold tracking-tight text-[#0b2545] sm:text-xl">
+              {isHome ? `Welcome, ${firstName}!` : page?.[1] || "ASHWIJA PayNexa"}
+            </h1>
+            <p className="truncate text-sm text-slate-500">
+              {isHome ? "Here's what's happening today" : page?.[2] || ""}
+            </p>
+          </div>
 
-          <div className="ml-auto flex items-center gap-3 sm:gap-4">
-            <span className="hidden text-sm text-slate-400 md:inline">{todayLabel}</span>
-            <div className="flex items-center gap-2.5">
-              <Logo size={32} rounded="rounded-full" fallbackClass="bg-navy text-xs font-bold text-white">
-                {initials(user?.name || user?.email)}
-              </Logo>
-              <span className="hidden text-sm font-medium text-slate-700 md:inline">
-                {user?.name || "Admin"}
-              </span>
+          <div className="ml-auto flex flex-wrap items-center gap-2.5 sm:gap-3">
+            {/* company selector */}
+            {companies.length > 0 && (
+              <div className="relative">
+                <Building2 size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[#1d4ed8]" />
+                <select
+                  value={companyId ?? "all"}
+                  onChange={(e) => setCompanyId(e.target.value === "all" ? null : Number(e.target.value))}
+                  className="appearance-none rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-8 text-sm font-semibold text-[#0b2545] shadow-sm outline-none transition hover:border-teal-400 focus:border-teal-500 focus:ring-4 focus:ring-teal-500/15"
+                >
+                  <option value="all">All companies</option>
+                  {companies.map((c) => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+                </select>
+                <ChevronsUpDown size={13} className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+              </div>
+            )}
+
+            <div className="hidden items-center gap-2 rounded-xl bg-[#eef4fc] px-3 py-2 text-sm font-medium text-[#0b2545] ring-1 ring-inset ring-[#1d4ed8]/10 md:flex">
+              <Calendar size={15} className="text-[#1d4ed8]" />
+              {dateLabel} <span className="text-slate-400">({weekday})</span>
             </div>
+
           </div>
         </header>
 
@@ -280,39 +286,37 @@ function ChangePassword({ onClose }) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-sm rounded-2xl bg-white shadow-2xl">
-        <header className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
-          <h2 className="text-sm font-semibold text-navy">Change password</h2>
-          <button onClick={onClose} className="rounded p-1 text-slate-400 hover:bg-slate-100">
-            <X size={18} />
-          </button>
-        </header>
-        <div className="space-y-3 p-5">
-          {[
-            ["Current password", cur, setCur],
-            ["New password", next, setNext],
-            ["Confirm new password", confirm, setConfirm],
-          ].map(([label, val, set]) => (
-            <div key={label}>
-              <label className="mb-1 block text-xs font-medium text-slate-600">{label}</label>
-              <input
-                type="password"
-                value={val}
-                onChange={(e) => set(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm outline-none focus:border-navy focus:ring-2 focus:ring-navy/15"
-              />
-            </div>
-          ))}
-          <button
-            onClick={submit}
-            disabled={busy}
-            className="mt-2 w-full rounded-lg bg-amber py-2.5 font-semibold text-navy transition hover:brightness-95 disabled:opacity-60"
-          >
-            {busy ? "Saving…" : "Update password"}
-          </button>
-        </div>
+    <Overlay onClose={onClose} panelClassName="w-full rounded-t-2xl sm:max-w-sm sm:rounded-2xl">
+      <header className="flex items-center justify-between border-b border-slate-100 px-5 pb-4 pt-5">
+        <h2 className="text-lg font-semibold text-[#0b2545]">Change password</h2>
+        <button onClick={onClose} aria-label="Close" className="grid h-9 w-9 place-items-center rounded-full text-slate-400 hover:bg-slate-100 hover:text-slate-700">
+          <X size={18} />
+        </button>
+      </header>
+      <div className="space-y-4 px-5 py-5">
+        {[
+          ["Current password", cur, setCur],
+          ["New password", next, setNext],
+          ["Confirm new password", confirm, setConfirm],
+        ].map(([label, val, set]) => (
+          <div key={label}>
+            <label className="mb-1.5 block text-sm font-medium text-slate-700">{label}</label>
+            <input
+              type="password"
+              value={val}
+              onChange={(e) => set(e.target.value)}
+              className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 text-sm outline-none transition focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/15"
+            />
+          </div>
+        ))}
+        <button
+          onClick={submit}
+          disabled={busy}
+          className="mt-2 h-11 w-full rounded-xl bg-gradient-to-r from-teal-500 to-teal-600 font-semibold text-white shadow-lg shadow-teal-600/25 transition hover:brightness-105 disabled:opacity-60"
+        >
+          {busy ? "Saving…" : "Update password"}
+        </button>
       </div>
-    </div>
+    </Overlay>
   );
 }

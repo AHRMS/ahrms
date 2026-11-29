@@ -181,12 +181,31 @@ const NUMS = [
 exports.update = async (req, res, next) => {
   try {
     const id = Number(req.params.id);
+    const existing = await prisma.exit.findUnique({ where: { id }, select: { status: true } });
+    if (!existing) return res.status(404).json({ message: "Exit not found" });
+
+    // A completed exit is frozen: figures, dates and clearance are locked.
+    // Only the internal notes can still change.
+    if (existing.status === "completed") {
+      const changing = [
+        ...WRITABLE, ...NUMS, "resignedOn", "lastWorkingDay", "clearance",
+      ].filter((k) => k !== "notes" && req.body[k] !== undefined);
+      if (changing.length) {
+        return res.status(409).json({
+          message: "This exit is completed. Only the notes can be changed.",
+        });
+      }
+    }
+
     const data = {};
     WRITABLE.forEach((k) => req.body[k] !== undefined && (data[k] = req.body[k]));
     NUMS.forEach((k) => req.body[k] !== undefined && (data[k] = Number(req.body[k]) || 0));
     if (req.body.resignedOn !== undefined) data.resignedOn = toDate(req.body.resignedOn);
     if (req.body.lastWorkingDay !== undefined) data.lastWorkingDay = toDate(req.body.lastWorkingDay);
     if (req.body.clearance !== undefined) data.clearance = req.body.clearance;
+    if (existing.status === "completed") {
+      Object.keys(data).forEach((k) => { if (k !== "notes") delete data[k]; });
+    }
 
     const row = await prisma.exit.update({ where: { id }, data, include });
     res.json(toDto(row));

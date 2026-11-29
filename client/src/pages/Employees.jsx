@@ -229,7 +229,7 @@ export default function Employees() {
         <div className="overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-left text-[11px] uppercase tracking-wide text-slate-500">
+              <tr className="bg-navy text-left text-[11px] uppercase tracking-wide text-white/85">
                 <SortHead label="Employee" k="fullName" />
                 {scope === "all" && <th className="px-5 py-3 font-semibold">Company</th>}
                 <SortHead label="Designation" k="designation" />

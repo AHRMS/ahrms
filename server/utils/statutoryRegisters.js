@@ -79,7 +79,7 @@ async function gather(companyId, year, month) {
       travel: earn.travel || 0,
       incentive: earn.incentive || 0,
       medical: earn.medical || 0,
-      otherAllow: (earn.other || 0) + (earn.extraAllowances || []).reduce((s, a) => s + (a.amount || 0), 0),
+      otherAllow: earn.other || 0,
       elEncashment: earn.elEncashment || 0,
       overtime: earn.overtime || 0,
       gross: p.grossEarned || 0,
@@ -89,7 +89,7 @@ async function gather(companyId, year, month) {
       food: ded.food || 0,
       transport: ded.transport || 0,
       uniform: ded.uniform || 0,
-      otherDed: (ded.food || 0) + (ded.transport || 0) + (ded.uniform || 0) + (ded.loan || 0) + (ded.advance || 0),
+      otherDed: (ded.food || 0) + (ded.transport || 0) + (ded.uniform || 0),
       totalDeductions:
         p.totalDeductions ?? ((ded.pf || 0) + (ded.esi || 0) + (ded.professionalTax || 0)),
       net: p.netPay || 0,
@@ -138,7 +138,9 @@ function infoRow(ws, rowNum, lastCol, label, value) {
 // ------------------------------------------------------------------- Form B
 
 function formB(wb, ctx) {
-  const { company, rows, year, month } = ctx;
+  const { company, rows, year, month, run } = ctx;
+  // date the salary was marked paid; blank until then
+  const paidOn = run?.paidOn ? dmy(run.paidOn) : "";
   const reg = company.registrations || {};
   const auth = company.authorization || {};
   const ws = wb.addWorksheet("Form B", {
@@ -185,7 +187,7 @@ function formB(wb, ctx) {
       row.hra, (row.conveyance + row.travel) || "", row.medical || "", "",
       (row.incentive + row.elEncashment) || "", row.otherAllow || "", row.gross,
       row.pf || "", row.esi || "", "", "", row.pt || "", "", row.otherDed || "", "", "",
-      row.totalDeductions, row.net, "NEFT", "", "",
+      row.totalDeductions, row.net, "NEFT", paidOn, "",
     ];
     const excelRow = ws.getRow(r);
     vals.forEach((v, i) => {

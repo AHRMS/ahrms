@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   ArrowLeft, ArrowRight, Check, Upload, Minus, Eye, Loader2, FileText,
-  AlertTriangle, RotateCcw, UserCheck, Trash2, Plus,
+  AlertTriangle, RotateCcw, UserCheck, Trash2, Plus, Camera,
 } from "lucide-react";
 import { employeeApi, errorText, fileUrl } from "../lib/api";
 import {
@@ -14,7 +14,7 @@ import {
   Button, Card, Field, Grid, Modal, Monogram, Pill, ReadinessBar, Select, Toggle,
 } from "../components/ui";
 
-const ALLOWANCE_TYPES = ["Compensatory Allowance", "Medical Allowance", "Project Allowance", "Other Allowance"];
+const ALLOWANCE_TYPES = ["Travel Allowance", "Production Incentive", "Medical Allowance", "Other Allowance", "Compensatory Allowance", "Project Allowance"];
 function AllowancesPicker({ list, onChange }) {
   const [type, setType] = useState(ALLOWANCE_TYPES[0]);
   const [amount, setAmount] = useState("");
@@ -53,6 +53,42 @@ function AllowancesPicker({ list, onChange }) {
     </div>
   );
 }
+
+// Auto-mode split carries the PF overrides and dropdown allowances, so they
+// reach the server and the payroll run the same way Manual mode does.
+const splitOf = (c) => ({
+  gratuityApplicable: c.gratuityApplicable,
+  pfRate: c.pfRate,
+  pfEmployerRate: c.pfEmployerRate,
+  pfUncapped: !!c.pfUncapped,
+  allowanceList: c.allowanceList || [],
+});
+
+const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
+
+// Fields that must be filled before moving on from each step.
+const STAGE_REQUIRED = {
+  personal: [["fullName", "Full name"], ["dob", "Date of birth"], ["mobile", "Mobile"], ["address", "Address"]],
+  employment: [["designation", "Designation"], ["department", "Department"], ["doj", "Date of joining"], ["employmentType", "Employment type"]],
+  statutory: [["aadhaar", "Aadhaar number"], ["pan", "PAN"], ["bankAccountNo", "Account number"], ["bankIfsc", "IFSC"]],
+};
+
+// Labels still missing before a tab counts as complete.
+const missingFor = (id, form) => {
+  if (id === "salary") {
+    const haveCtc = Number(form.ctcMonthly) > 0;
+    const haveManual = form.salaryMode === "manual" && Number(form.salaryComponents?.basic) > 0;
+    return haveCtc || haveManual ? [] : ["Monthly CTC"];
+  }
+  if (id === "documents") {
+    return employeeChecklist
+      .filter((d) => d.mandatory && !["received", "na"].includes(form.docs?.[d.key]?.status))
+      .map((d) => d.label);
+  }
+  return (STAGE_REQUIRED[id] || [])
+    .filter(([k]) => !String(form[k] ?? "").trim())
+    .map(([, label]) => label);
+};
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
@@ -155,6 +191,17 @@ export default function JoiningDetail() {
   };
 
   async function save(nextStage) {
+    if (nextStage) {
+      const missing = missingFor(stage, form);
+      if (missing.length) {
+        toast.error(`Fill in before moving on: ${missing.join(", ")}`);
+        return false;
+      }
+    }
+    if (form.pan && !PAN_RE.test(form.pan)) {
+      toast.error("PAN must be 5 letters, 4 digits and 1 letter");
+      return false;
+    }
     setSaving(true);
     try {
       const { docs, company, ...body } = form;
@@ -209,6 +256,11 @@ export default function JoiningDetail() {
   const pending = pendingItems(form);
   const done = form.joiningStatus === "joined";
 
+  // tabs open one by one: the first incomplete tab is the furthest one shown.
+  // The tab being worked on is never hidden, even if an earlier field is cleared.
+  const firstOpen = STAGES.findIndex((s) => missingFor(s.id, form).length > 0);
+  const reveal = Math.max(firstOpen === -1 ? STAGES.length - 1 : firstOpen, at);
+
   return (
     <div className="space-y-5 pb-24">
       <button
@@ -222,7 +274,7 @@ export default function JoiningDetail() {
       <div className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:gap-5">
           <div className="flex min-w-0 flex-1 items-start gap-4">
-            <Monogram name={form.fullName} size={56} />
+            <EmployeePhoto form={form} setForm={setForm} />
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="break-words text-lg font-semibold text-navy">{form.fullName}</h1>
@@ -246,57 +298,50 @@ export default function JoiningDetail() {
             <div className="mt-2">
               <ReadinessBar value={docProgress(form)} />
             </div>
+            {!done && (
+              <Button variant="danger" size="sm" className="mt-3 w-full" onClick={withdraw}>
+                <Trash2 size={14} /> Withdraw
+              </Button>
+            )}
           </div>
         </div>
       </div>
 
-      {/* stepper */}
-      <nav className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <ol className="grid grid-cols-2 divide-slate-200 sm:grid-cols-3 sm:divide-x lg:grid-cols-5">
-          {STAGES.map((s, i) => {
-            const state = i < at ? "done" : i === at ? "current" : "todo";
-            return (
-              <li key={s.id}>
-                <button
-                  onClick={() => setStage(s.id)}
-                  className={`relative w-full px-5 py-3.5 text-left transition ${
-                    state === "current" ? "bg-navy/5" : "hover:bg-slate-50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5">
-                    <span
-                      className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold ${
-                        state === "done"
-                          ? "bg-navy text-white"
-                          : state === "current"
-                          ? "bg-amber text-navy"
-                          : "bg-slate-100 text-slate-400"
-                      }`}
-                    >
-                      {state === "done" ? <Check size={13} /> : i + 1}
-                    </span>
-                    <span
-                      className={`text-sm ${
-                        state === "todo"
-                          ? "text-slate-400"
-                          : "font-medium text-navy"
-                      }`}
-                    >
-                      {s.label}
-                    </span>
-                  </div>
-                  {state === "current" && (
-                    <span className="absolute inset-x-0 bottom-0 h-0.5 bg-amber" />
-                  )}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+      {/* tab strip: only tabs up to the reveal point are shown */}
+      <div className="flex gap-1.5 overflow-x-auto rounded-xl border border-slate-200 bg-white p-1.5">
+        {STAGES.map((s, i) => {
+          const isOn = s.id === stage;
+          const locked = i > reveal;
+          const ok = missingFor(s.id, form).length === 0;
+          return (
+            <button
+              key={s.id}
+              disabled={locked}
+              onClick={() => setStage(s.id)}
+              title={locked ? "Complete the previous tab first" : s.label}
+              className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${
+                isOn
+                  ? "bg-navy text-white"
+                  : locked
+                  ? "cursor-not-allowed text-slate-300"
+                  : "text-slate-600 hover:bg-slate-100"
+              }`}
+              aria-current={isOn ? "step" : undefined}
+            >
+              <span className={`grid h-5 w-5 place-items-center rounded-full text-[11px] ${
+                ok ? (isOn ? "bg-white text-navy" : "bg-emerald-500 text-white") : (isOn ? "bg-white/20" : "bg-slate-200 text-slate-600")
+              }`}>
+                {ok ? <Check size={12} /> : i + 1}
+              </span>
+              {s.label}
+            </button>
+          );
+        })}
+      </div>
 
       {stage === "personal" && <PersonalStage form={form} set={set} />}
-      {stage === "employment" && <EmploymentStage form={form} set={set} />}
+      {stage === "employment" && <RoleAndSalaryStage form={form} set={set} part="role" />}
+      {stage === "salary" && <RoleAndSalaryStage form={form} set={set} part="salary" />}
       {stage === "statutory" && <StatutoryStage form={form} set={set} />}
       {stage === "documents" && (
         <DocumentsStage employeeId={form.id} form={form} applyDoc={applyDoc} />
@@ -322,33 +367,14 @@ export default function JoiningDetail() {
           >
             <ArrowLeft size={15} /> Back
           </Button>
-          {at < STAGES.length - 1 && (
-            <Button
-              variant="primary"
-              disabled={saving}
-              onClick={() => save(STAGES[at + 1].id)}
-            >
-              {saving ? "Saving…" : `Save and continue`} <ArrowRight size={15} />
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* unsaved bar */}
-      {dirty && !done && (
-        <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-64">
-          <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
-            <span className="hidden text-sm text-slate-600 sm:inline">You have unsaved changes.</span>
-            <div className="flex w-full gap-2 sm:w-auto">
-              <Button variant="ghost" onClick={() => setForm(clone(saved))} className="flex-1 sm:flex-none">
-                <RotateCcw size={15} /> Discard
-              </Button>
-              <Button variant="accent" onClick={() => save()} disabled={saving} className="flex-1 sm:flex-none">
-                {saving ? <Loader2 size={15} className="animate-spin" /> : <Check size={15} />}
-                {saving ? "Saving…" : "Save changes"}
-              </Button>
-            </div>
-          </div>
+          <Button
+            variant="primary"
+            disabled={saving}
+            onClick={() => (at < STAGES.length - 1 ? save(STAGES[at + 1].id) : save())}
+          >
+            {saving ? "Saving…" : at < STAGES.length - 1 ? "Save and continue" : "Save"}
+            {at < STAGES.length - 1 && !saving && <ArrowRight size={15} />}
+          </Button>
         </div>
       )}
 
@@ -396,9 +422,9 @@ function PersonalStage({ form, set }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Personal details" desc="Names must match the Aadhaar card exactly.">
         <Grid>
-          <Field span={2} label="Full name" value={form.fullName} onChange={(v) => set("fullName", v)} />
-          <Field span={2} label="Father's or spouse's name" value={form.fatherSpouseName} onChange={(v) => set("fatherSpouseName", v)} />
-          <Field label="Date of birth" type="date" value={form.dob} onChange={(v) => set("dob", v)} />
+          <Field kind="letters" span={2} label="Full name" required value={form.fullName} onChange={(v) => set("fullName", v.replace(/[^A-Za-z .'-]/g, ""))} />
+          <Field kind="letters" span={2} label="Father's or spouse's name" value={form.fatherSpouseName} onChange={(v) => set("fatherSpouseName", v.replace(/[^A-Za-z .'-]/g, ""))} />
+          <Field label="Date of birth" required type="date" value={form.dob} onChange={(v) => set("dob", v)} />
           <Select
             label="Gender"
             value={form.gender}
@@ -418,16 +444,16 @@ function PersonalStage({ form, set }) {
       <div className="space-y-5">
         <Card title="Contact">
           <Grid>
-            <Field label="Mobile" value={form.mobile} onChange={(v) => set("mobile", v)} maxLength={10} />
+            <Field kind="digits" expect="10 digits" label="Mobile" required value={form.mobile} onChange={(v) => set("mobile", v.replace(/\D/g, ""))} maxLength={10} />
             <Field label="Email" type="email" value={form.email} onChange={(v) => set("email", v)} />
-            <Field span={2} label="Address" value={form.address} onChange={(v) => set("address", v)} placeholder="House, street, area, city, PIN" />
+            <Field span={2} label="Address" required maxLength={150} value={form.address} onChange={(v) => set("address", v)} placeholder="House, street, area, city, PIN" />
           </Grid>
         </Card>
 
-        <Card title="Emergency contact" desc="Required under most factory and facility contracts.">
+        <Card title="Emergency contact" desc="Recommended. Most factory and facility contracts ask for one.">
           <Grid>
-            <Field label="Name" value={form.emergencyName} onChange={(v) => set("emergencyName", v)} />
-            <Field label="Phone" value={form.emergencyPhone} onChange={(v) => set("emergencyPhone", v)} maxLength={10} />
+            <Field kind="letters" label="Name" value={form.emergencyName} onChange={(v) => set("emergencyName", v.replace(/[^A-Za-z .'-]/g, ""))} />
+            <Field kind="digits" expect="10 digits" label="Phone" value={form.emergencyPhone} onChange={(v) => set("emergencyPhone", v.replace(/\D/g, ""))} maxLength={10} />
           </Grid>
         </Card>
       </div>
@@ -437,7 +463,9 @@ function PersonalStage({ form, set }) {
 
 /* ------------------------------------------------------------- stage 2 */
 
-function EmploymentStage({ form, set }) {
+// One component serves two tabs: "role" (Employment) and "salary" (Salary).
+// The salary state and live preview stay together here.
+function RoleAndSalaryStage({ form, set, part }) {
   const s = form.salaryStructure || {};
   // mode + components are seeded onto the form at load (withSalaryDefaults)
   const [mode, setMode] = useState(form.salaryMode || "auto");
@@ -472,7 +500,7 @@ function EmploymentStage({ form, set }) {
   useEffect(() => {
     set("salaryMode", mode);
     set("salaryComponents", components);
-    set("salarySplit", { gratuityApplicable: components.gratuityApplicable });
+    set("salarySplit", splitOf(components));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, components]);
 
@@ -515,7 +543,7 @@ function EmploymentStage({ form, set }) {
               ctcMonthly: form.ctcMonthly,
               pfApplicable: form.pfApplicable,
               esiApplicable: form.esiApplicable,
-              salarySplit: { gratuityApplicable: components.gratuityApplicable },
+              salarySplit: splitOf(components),
             })
           );
         }
@@ -532,18 +560,18 @@ function EmploymentStage({ form, set }) {
   return (
     <div className="grid gap-5 lg:grid-cols-2">
       <div className="space-y-5">
-        <Card title="Role">
+        {part === "role" && <Card title="Role">
           <Grid>
-            <Field label="Designation" value={form.designation} onChange={(v) => set("designation", v)} placeholder="Machine Operator" />
+            <Field label="Designation" required value={form.designation} onChange={(v) => set("designation", v)} placeholder="Machine Operator" />
             <Select
-              label="Department"
+              label="Department" required
               value={form.department}
               onChange={(v) => set("department", v)}
               options={[{ value: "", label: "Select" }, ...departments]}
             />
-            <Field label="Date of joining" type="date" value={form.doj} onChange={(v) => set("doj", v)} hint="Attendance and salary start from this date." />
+            <Field label="Date of joining" required type="date" value={form.doj} onChange={(v) => set("doj", v)} hint="Attendance and salary start from this date." />
             <Select
-              label="Employment type"
+              label="Employment type" required
               value={form.employmentType}
               onChange={(v) => set("employmentType", v)}
               options={employmentTypes}
@@ -565,16 +593,10 @@ function EmploymentStage({ form, set }) {
               onChange={(v) => set("shiftPattern", v)}
               options={[{ value: "", label: "Select" }, ...shifts]}
             />
-            <Select
-              label="Weekly off"
-              value={form.weeklyOff || "Sunday"}
-              onChange={(v) => set("weeklyOff", v)}
-              options={["Sunday", "Saturday and Sunday", "Alternate Saturdays", "Rotational"]}
-            />
           </Grid>
-        </Card>
+        </Card>}
 
-        <Card
+        {part === "salary" && <Card
           title="Salary"
           desc="Auto splits a monthly CTC for you. Switch to Manual to type each component yourself."
           action={
@@ -620,6 +642,10 @@ function EmploymentStage({ form, set }) {
                   When on, 4.81% of basic is set aside as gratuity and added to the CTC cost.
                 </p>
               </div>
+              <AllowancesPicker
+                list={components.allowanceList}
+                onChange={(l) => setComp("allowanceList", l)}
+              />
             </div>
           ) : (
             <div className="space-y-3">
@@ -677,33 +703,6 @@ function EmploymentStage({ form, set }) {
                 </div>
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-2">
-                {[
-                  ["travel", "Travel allowance"],
-                  ["incentive", "Production incentive"],
-                  ["medical", "Medical allowance"],
-                  ["other", "Other allowance"],
-                ].map(([key, label]) => (
-                  <div key={key} className="rounded-lg border border-slate-200 p-3">
-                    <Toggle
-                      label={label}
-                      checked={!!components[`${key}Applicable`]}
-                      onChange={(v) => setComp(`${key}Applicable`, v)}
-                    />
-                    {components[`${key}Applicable`] && (
-                      <div className="mt-2">
-                        <Field
-                          label={`${label} (₹)`}
-                          type="number"
-                          value={components[key]}
-                          onChange={(v) => setComp(key, Number(v))}
-                        />
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-
               <AllowancesPicker
                 list={components.allowanceList}
                 onChange={(l) => setComp("allowanceList", l)}
@@ -728,35 +727,6 @@ function EmploymentStage({ form, set }) {
                 )}
               </div>
 
-              <div className="rounded-lg border border-slate-200 p-3">
-                <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Recoveries / deductions</div>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {[
-                    ["food", "Food"],
-                    ["transport", "Transportation"],
-                    ["uniform", "Uniform / Shoe"],
-                  ].map(([key, label]) => (
-                    <div key={key} className="rounded-lg border border-slate-200 p-3">
-                      <Toggle
-                        label={label}
-                        checked={!!components[`${key}Applicable`]}
-                        onChange={(v) => setComp(`${key}Applicable`, v)}
-                      />
-                      {components[`${key}Applicable`] && (
-                        <div className="mt-2">
-                          <Field
-                            label={`${label} (₹ / month)`}
-                            type="number"
-                            value={components[key]}
-                            onChange={(v) => setComp(key, Number(v))}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
               <div className="flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2 text-sm">
                 <span className="text-slate-500">Gross</span>
                 <span className="font-semibold tabular-nums text-navy">
@@ -776,10 +746,10 @@ function EmploymentStage({ form, set }) {
               </div>
             </div>
           )}
-        </Card>
+        </Card>}
       </div>
 
-      <SalaryBreakup breakup={preview} busy={busy} ctc={mode === "manual" ? preview.gross : form.ctcMonthly} manual={mode === "manual"} />
+      {part === "salary" && <SalaryBreakup breakup={preview} busy={busy} ctc={mode === "manual" ? preview.gross : form.ctcMonthly} manual={mode === "manual"} />}
     </div>
   );
 }
@@ -891,16 +861,15 @@ function StatutoryStage({ form, set }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Statutory identifiers" desc="These carry through to PF and ESI returns.">
         <Grid>
-          <Field label="Aadhaar number" value={form.aadhaar} onChange={(v) => set("aadhaar", v.replace(/\D/g, ""))} maxLength={12} placeholder="12 digits" />
-          <Field label="PAN" value={form.pan} onChange={(v) => set("pan", v.toUpperCase())} maxLength={10} placeholder="ABCDE1234F" />
-          <Field
-            label="UAN"
+          <Field kind="digits" expect="12 digits" label="Aadhaar number" required value={form.aadhaar} onChange={(v) => set("aadhaar", v.replace(/\D/g, ""))} maxLength={12} placeholder="12 digits" />
+          <Field kind="upper" expect="5 letters, 4 digits, 1 letter" label="PAN" required value={form.pan} onChange={(v) => set("pan", v.toUpperCase())} maxLength={10} placeholder="ABCDE1234F" />
+          <Field kind="digits" expect="12 digits"             label="UAN"
             value={form.uan}
             onChange={(v) => set("uan", v.replace(/\D/g, ""))}
             maxLength={12}
             hint={form.previousPfMember ? "Transfer the existing UAN" : "Generate a new UAN on the EPFO portal"}
           />
-          <Field label="ESIC IP number" value={form.esicIp} onChange={(v) => set("esicIp", v.replace(/\D/g, ""))} maxLength={17} hint="Only if ESI applies" />
+          <Field kind="digits" expect="17 digits" label="ESIC IP number" value={form.esicIp} onChange={(v) => set("esicIp", v.replace(/\D/g, ""))} maxLength={17} hint="Only if ESI applies" />
         </Grid>
 
         <div className="mt-2 divide-y divide-slate-100">
@@ -909,23 +878,6 @@ function StatutoryStage({ form, set }) {
             hint="Declared on Form 11 — decides transfer versus fresh UAN"
             checked={!!form.previousPfMember}
             onChange={(v) => set("previousPfMember", v)}
-          />
-          <Toggle
-            label="PF applies"
-            hint="Inherited from the company, override only with a reason"
-            checked={!!form.pfApplicable}
-            onChange={(v) => set("pfApplicable", v)}
-          />
-          <Toggle
-            label="ESI applies"
-            hint="Only where gross is within the ESI wage limit"
-            checked={!!form.esiApplicable}
-            onChange={(v) => set("esiApplicable", v)}
-          />
-          <Toggle
-            label="Professional tax applies"
-            checked={!!form.ptApplicable}
-            onChange={(v) => set("ptApplicable", v)}
           />
         </div>
       </Card>
@@ -943,8 +895,8 @@ function StatutoryStage({ form, set }) {
             hint="A mismatch with the employee's name is the most common reason a transfer fails."
           />
           <Field label="Bank" value={form.bankName} onChange={(v) => set("bankName", v)} placeholder="HDFC Bank" />
-          <Field label="IFSC" value={form.bankIfsc} onChange={(v) => set("bankIfsc", v.toUpperCase())} maxLength={11} placeholder="HDFC0001234" />
-          <Field span={2} label="Account number" value={form.bankAccountNo} onChange={(v) => set("bankAccountNo", v.replace(/\s/g, ""))} />
+          <Field kind="upper" expect="11 characters" label="IFSC" required value={form.bankIfsc} onChange={(v) => set("bankIfsc", v.toUpperCase())} maxLength={11} placeholder="HDFC0001234" />
+          <Field kind="digits" span={2} label="Account number" required value={form.bankAccountNo} onChange={(v) => set("bankAccountNo", v.replace(/\s/g, ""))} />
         </Grid>
       </Card>
     </div>
@@ -965,7 +917,6 @@ const prettySize = (b) =>
 function DocumentRow({ employeeId, def, rec, applyDoc }) {
   const inputRef = useRef(null);
   const [progress, setProgress] = useState(null);
-  const meta = DOC_TONE[rec.status] || DOC_TONE.pending;
 
   async function onPick(e) {
     const file = e.target.files?.[0];
@@ -1003,9 +954,7 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-slate-700">{def.label}</span>
           {def.mandatory && (
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-500">
-              Required
-            </span>
+            <span className="ml-0.5 text-lg font-bold leading-none text-rose-500">*</span>
           )}
         </div>
         <div className="mt-0.5 text-xs text-slate-500">
@@ -1022,7 +971,6 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
         )}
       </div>
 
-      <Pill tone={meta.tone}>{meta.label}</Pill>
 
       <input
         ref={inputRef}
@@ -1033,6 +981,15 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
       />
 
       <div className="flex gap-2">
+        {rec.status !== "received" && (
+          <Button
+            size="sm"
+            variant={rec.status === "na" ? "subtle" : "ghost"}
+            onClick={() => patch(rec.status === "na" ? "pending" : "na")}
+          >
+            {rec.status === "na" ? "Undo N/A" : "N/A"}
+          </Button>
+        )}
         {rec.status === "received" && rec.url && (
           <Button size="sm" variant="ghost" onClick={() => window.open(fileUrl(rec.url), "_blank")}>
             <Eye size={13} /> View
@@ -1050,20 +1007,10 @@ function DocumentRow({ employeeId, def, rec, applyDoc }) {
             </>
           ) : (
             <>
-              <Upload size={13} /> {rec.status === "received" ? "Replace" : "Upload"}
+              <Upload size={13} /> {rec.status === "received" ? "Reupload" : "Upload"}
             </>
           )}
         </Button>
-        {!def.mandatory && rec.status !== "na" && (
-          <Button size="sm" variant="ghost" onClick={() => patch("na")}>
-            <Minus size={13} /> N/A
-          </Button>
-        )}
-        {rec.status === "na" && (
-          <Button size="sm" variant="ghost" onClick={() => patch("pending")}>
-            Undo N/A
-          </Button>
-        )}
       </div>
     </div>
   );
@@ -1099,6 +1046,62 @@ function DocumentsStage({ employeeId, form, applyDoc }) {
 }
 
 /* ------------------------------------------------------------- stage 5 */
+
+function EmployeePhoto({ form, setForm }) {
+  const inputRef = useRef(null);
+  const [busy, setBusy] = useState(false);
+
+  async function onPick(e) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      return toast.error("Please choose an image file");
+    }
+    setBusy(true);
+    try {
+      const updated = await employeeApi.uploadPhoto(form.id, file);
+      setForm((f) => ({ ...f, photoUrl: updated.photoUrl }));
+      toast.success("Photo updated");
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const initials = (form.fullName || "?")
+    .split(" ")
+    .map((w) => w[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+  return (
+    <div className="relative h-14 w-14 shrink-0">
+      {form.photoUrl ? (
+        <img
+          src={fileUrl(`/uploads/${form.photoUrl}`)}
+          alt={form.fullName}
+          className="h-14 w-14 rounded-full object-cover ring-2 ring-slate-100"
+        />
+      ) : (
+        <div className="grid h-14 w-14 place-items-center rounded-full bg-navy text-base font-semibold text-white ring-2 ring-slate-100">
+          {initials}
+        </div>
+      )}
+      <button
+        onClick={() => inputRef.current?.click()}
+        disabled={busy}
+        title="Change photo"
+        className="absolute -bottom-0.5 -right-0.5 grid h-6 w-6 place-items-center rounded-full bg-amber text-navy shadow ring-2 ring-white hover:brightness-95"
+      >
+        {busy ? <Loader2 size={12} className="animate-spin" /> : <Camera size={12} />}
+      </button>
+      <input ref={inputRef} type="file" accept="image/*" onChange={onPick} className="hidden" />
+    </div>
+  );
+}
 
 function ReviewStage({ form, pending, done, onJump, onComplete, onWithdraw }) {
   const s = form.salaryStructure || {};
@@ -1226,9 +1229,6 @@ function ReviewStage({ form, pending, done, onJump, onComplete, onWithdraw }) {
             </p>
           </div>
           <div className="flex gap-2">
-            <Button variant="danger" onClick={onWithdraw}>
-              <Trash2 size={15} /> Withdraw
-            </Button>
             <Button variant="accent" onClick={onComplete} disabled={pending.length > 0}>
               <UserCheck size={15} /> Complete joining
             </Button>

@@ -3,7 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   ArrowLeft, Check, FileText, Upload, Minus, RotateCcw, AlertTriangle,
-  Eye, Loader2,
+  Eye, Loader2, Pencil, ArrowRight,
 } from "lucide-react";
 import { companyApi, errorText, fileUrl } from "../lib/api";
 import {
@@ -12,6 +12,7 @@ import {
 } from "../data/checklist";
 import {
   Button, Card, Field, Grid, Monogram, Pill, ReadinessBar, Select, Toggle,
+  DatePicker,
 } from "../components/ui";
 
 const TABS = [
@@ -25,6 +26,12 @@ const TABS = [
 
 const clone = (o) => JSON.parse(JSON.stringify(o));
 
+// Fields that must be filled before moving on from the Profile tab.
+const PROFILE_REQUIRED = [
+  ["name", "Short name"], ["legalName", "Legal name"], ["entityType", "Entity type"],
+  ["address", "Registered address"], ["city", "City"], ["state", "State"], ["pin", "PIN code"],
+];
+
 export default function CompanyDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
@@ -35,6 +42,7 @@ export default function CompanyDetail() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState("");
+  const [editing, setEditing] = useState(false); // Edit details, as on the Employee page
 
   useEffect(() => {
     let alive = true;
@@ -111,6 +119,7 @@ export default function CompanyDetail() {
       setSaved(updated);
       setForm(clone(updated));
       toast.success("Changes saved");
+      setEditing(false);
     } catch (e) {
       toast.error(errorText(e));
     } finally {
@@ -129,7 +138,23 @@ export default function CompanyDetail() {
     }
   }
 
+  function goNext() {
+    const i = TABS.findIndex((t) => t.id === tab);
+    if (tab === "profile") {
+      const missing = PROFILE_REQUIRED
+        .filter(([k]) => !String(form[k] ?? "").trim())
+        .map(([, label]) => label);
+      if (missing.length) {
+        toast.error(`Fill in before moving on: ${missing.join(", ")}`);
+        return;
+      }
+    }
+    setTab(TABS[i + 1].id);
+  }
+
   const missing = missingMandatory(form);
+  // registered (Active) companies are read-only until Edit details is pressed
+  const locked = form.status === "Active" && !editing;
 
   return (
     <div className="space-y-5 pb-24">
@@ -150,6 +175,11 @@ export default function CompanyDetail() {
                 <Pill tone={form.status === "Active" ? "green" : "amber"}>
                   {form.status}
                 </Pill>
+                {form.status === "Active" && (
+                  <Button variant="ghost" size="sm" onClick={() => setEditing((v) => !v)}>
+                    <Pencil size={14} /> {editing ? "Stop editing" : "Edit details"}
+                  </Button>
+                )}
               </div>
               <p className="mt-0.5 text-sm text-slate-500">{form.legalName}</p>
               <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-xs text-slate-500 sm:flex sm:flex-wrap sm:gap-x-6 sm:gap-y-1">
@@ -199,23 +229,35 @@ export default function CompanyDetail() {
         ))}
       </div>
 
-      {tab === "profile" && (
-        <ProfileTab form={form} set={set} onLogo={changeLogo} />
+      {/* documents save on their own; the other tabs follow Edit details */}
+      {tab === "documents" ? (
+        <DocumentsTab companyId={form.id} form={form} applyDoc={applyDoc} locked={locked} />
+      ) : (
+        <fieldset disabled={locked} className="contents">
+          {tab === "profile" && (
+            <ProfileTab form={form} set={set} onLogo={changeLogo} />
+          )}
+          {tab === "registrations" && <RegistrationsTab form={form} set={set} />}
+          {tab === "payroll" && <PayrollTab form={form} set={set} />}
+          {tab === "compliance" && <ComplianceTab form={form} set={set} />}
+          {tab === "authorization" && <AuthorizationTab form={form} set={set} />}
+        </fieldset>
       )}
-      {tab === "registrations" && <RegistrationsTab form={form} set={set} />}
-      {tab === "documents" && (
-        <DocumentsTab companyId={form.id} form={form} applyDoc={applyDoc} />
+
+      {tab !== TABS[TABS.length - 1].id && (
+        <div className="flex justify-end">
+          <Button variant="primary" onClick={goNext}>
+            Next <ArrowRight size={15} />
+          </Button>
+        </div>
       )}
-      {tab === "payroll" && <PayrollTab form={form} set={set} />}
-      {tab === "compliance" && <ComplianceTab form={form} set={set} />}
-      {tab === "authorization" && <AuthorizationTab form={form} set={set} />}
 
       {dirty && (
         <div className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:px-6 lg:left-64">
           <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-4">
             <span className="hidden text-sm text-slate-600 sm:inline">You have unsaved changes.</span>
             <div className="flex w-full gap-2 sm:w-auto">
-              <Button variant="ghost" onClick={() => setForm(clone(saved))} className="flex-1 sm:flex-none">
+              <Button variant="ghost" onClick={() => { setForm(clone(saved)); setEditing(false); }} className="flex-1 sm:flex-none">
                 <RotateCcw size={15} /> Discard
               </Button>
               <Button variant="accent" onClick={save} disabled={saving} className="flex-1 sm:flex-none">
@@ -241,12 +283,11 @@ const DOC_TONE = {
 const prettySize = (b) =>
   !b ? "" : b > 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.round(b / 1024)} KB`;
 
-function DocumentRow({ companyId, def, rec, applyDoc }) {
+function DocumentRow({ companyId, def, rec, applyDoc, locked }) {
   const inputRef = useRef(null);
   const [progress, setProgress] = useState(null);
   const today = new Date().toISOString().slice(0, 10);
   const expired = rec.expires && rec.expires < today;
-  const meta = DOC_TONE[rec.status] || DOC_TONE.pending;
   const tracksExpiry = expiringDocs.includes(def.key);
 
   async function onPick(e) {
@@ -294,8 +335,8 @@ function DocumentRow({ companyId, def, rec, applyDoc }) {
         <div className="flex items-center gap-2">
           <span className="text-sm font-medium text-slate-700">{def.label}</span>
           {def.mandatory && rec.status !== "na" && (
-            <span className="text-[10px] font-semibold uppercase tracking-wide text-rose-500">
-              Required
+            <span className="text-2xl font-bold leading-none text-rose-500" title="Required">
+              *
             </span>
           )}
         </div>
@@ -319,20 +360,15 @@ function DocumentRow({ companyId, def, rec, applyDoc }) {
       </div>
 
       {tracksExpiry && rec.status !== "na" && (
-        <label className="flex items-center gap-2 text-xs text-slate-500">
-          Valid till
-          <input
-            type="date"
-            value={rec.expires || ""}
-            onChange={(e) => patch({ expiresOn: e.target.value })}
-            className="rounded-md border border-slate-300 px-2 py-1 text-sm text-slate-800 outline-none focus:border-navy"
-          />
-        </label>
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span>Valid till</span>
+          <div className={`w-44 ${locked ? "pointer-events-none opacity-60" : ""}`}>
+            <DatePicker value={rec.expires || ""} onChange={(v) => patch({ expiresOn: v })} />
+          </div>
+        </div>
       )}
 
-      <Pill tone={expired ? "red" : meta.tone}>
-        {expired ? "Expired" : meta.label}
-      </Pill>
+      {expired && <Pill tone="red">Expired</Pill>}
 
       <input
         ref={inputRef}
@@ -343,6 +379,16 @@ function DocumentRow({ companyId, def, rec, applyDoc }) {
       />
 
       <div className="flex gap-2">
+        {rec.status !== "received" && (
+          <Button
+            size="sm"
+            variant={rec.status === "na" ? "subtle" : "ghost"}
+            disabled={locked}
+            onClick={() => patch({ status: rec.status === "na" ? "pending" : "na" })}
+          >
+            {rec.status === "na" ? "Undo N/A" : "N/A"}
+          </Button>
+        )}
         {rec.status === "received" && rec.url && (
           <Button
             size="sm"
@@ -357,7 +403,7 @@ function DocumentRow({ companyId, def, rec, applyDoc }) {
           size="sm"
           variant={rec.status === "received" ? "subtle" : "ghost"}
           onClick={() => inputRef.current?.click()}
-          disabled={progress !== null}
+          disabled={locked || progress !== null}
         >
           {progress !== null ? (
             <>
@@ -365,38 +411,22 @@ function DocumentRow({ companyId, def, rec, applyDoc }) {
             </>
           ) : (
             <>
-              <Upload size={13} /> {rec.status === "received" ? "Replace" : "Upload"}
+              <Upload size={13} /> {rec.status === "received" ? "Reupload" : "Upload"}
             </>
           )}
         </Button>
 
-        {rec.status !== "na" && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => patch({ status: "na" })}
-            title="Does not apply to this company"
-          >
-            <Minus size={13} /> N/A
-          </Button>
-        )}
-
-        {rec.status === "na" && (
-          <Button size="sm" variant="ghost" onClick={() => patch({ status: "pending" })}>
-            Undo N/A
-          </Button>
-        )}
       </div>
     </div>
   );
 }
 
-function DocumentsTab({ companyId, form, applyDoc }) {
+function DocumentsTab({ companyId, form, applyDoc, locked }) {
   return (
     <div className="space-y-5">
       <p className="text-xs text-slate-500">
-        PDF, JPG or PNG, up to 10 MB. Documents save as soon as you upload them —
-        the Save button below is only for the form fields.
+        PDF, JPG or PNG, up to 10 MB. Uploads, re-uploads and N/A save as soon as you make them.
+        Press Edit details above to change documents on an active company.
       </p>
 
       {documentGroups.map((group) => {
@@ -412,6 +442,7 @@ function DocumentsTab({ companyId, form, applyDoc }) {
                   def={d}
                   rec={form.docs?.[d.key] || { status: "pending" }}
                   applyDoc={applyDoc}
+                  locked={locked}
                 />
               ))}
             </div>
@@ -430,15 +461,15 @@ function ProfileTab({ form, set, onLogo }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Company details" desc="This is what prints on the payslip.">
         <Grid>
-          <Field label="Short name" value={form.name} onChange={(v) => set("name", v)} />
-          <Field label="Code" value={form.code} onChange={(v) => set("code", v.toUpperCase())} />
-          <Field span={2} label="Legal name" value={form.legalName} onChange={(v) => set("legalName", v)} />
-          <Select label="Entity type" value={form.entityType} onChange={(v) => set("entityType", v)} options={entityTypes} />
+          <Field label="Short name" required value={form.name} onChange={(v) => set("name", v)} />
+          <Field kind="upper" label="Code" value={form.code} onChange={(v) => set("code", v.toUpperCase())} />
+          <Field span={2} label="Legal name" required value={form.legalName} onChange={(v) => set("legalName", v)} />
+          <Select label="Entity type" required value={form.entityType} onChange={(v) => set("entityType", v)} options={entityTypes} />
           <Field label="Industry" value={form.industry} onChange={(v) => set("industry", v)} placeholder="Textile manufacturing" />
-          <Field span={2} label="Registered address" value={form.address} onChange={(v) => set("address", v)} />
-          <Field label="City" value={form.city} onChange={(v) => set("city", v)} />
-          <Select label="State" value={form.state} onChange={(v) => set("state", v)} options={states} />
-          <Field label="PIN code" value={form.pin} onChange={(v) => set("pin", v)} maxLength={6} />
+          <Field span={2} label="Registered address" required maxLength={150} value={form.address} onChange={(v) => set("address", v)} />
+          <Field label="City" required value={form.city} onChange={(v) => set("city", v)} />
+          <Select label="State" required value={form.state} onChange={(v) => set("state", v)} options={states} />
+          <Field kind="digits" expect="6 digits" label="PIN code" required value={form.pin} onChange={(v) => set("pin", v)} maxLength={6} />
           <Select
             label="Status"
             value={form.status}
@@ -449,7 +480,7 @@ function ProfileTab({ form, set, onLogo }) {
       </Card>
 
       <div className="space-y-5">
-        <Card title="Payslip logo" desc="Ashwija's branding never appears on client payslips.">
+        <Card title="Payslip logo" desc="PayNexa's branding never appears on client payslips.">
           <div className="flex items-center gap-5">
             <Monogram name={form.name} logo={fileUrl(form.logo)} size={72} />
             <div>
@@ -476,8 +507,8 @@ function ProfileTab({ form, set, onLogo }) {
 
         <Card title="Primary contact">
           <Grid>
-            <Field label="Contact person" value={form.contactPerson} onChange={(v) => set("contactPerson", v)} />
-            <Field label="Phone" value={form.phone} onChange={(v) => set("phone", v)} maxLength={10} />
+            <Field kind="letters" label="Name" value={form.contactPerson} onChange={(v) => set("contactPerson", v)} />
+            <Field kind="digits" expect="10 digits" label="Phone" value={form.phone} onChange={(v) => set("phone", v)} maxLength={10} />
             <Field span={2} label="Email" type="email" value={form.email} onChange={(v) => set("email", v)} />
           </Grid>
         </Card>
@@ -487,8 +518,8 @@ function ProfileTab({ form, set, onLogo }) {
             <Field span={2} label="Account name" value={form.bank?.accountName} onChange={(v) => set("bank.accountName", v)} />
             <Field label="Bank" value={form.bank?.bankName} onChange={(v) => set("bank.bankName", v)} />
             <Field label="Branch" value={form.bank?.branch} onChange={(v) => set("bank.branch", v)} />
-            <Field label="Account number" value={form.bank?.accountNo} onChange={(v) => set("bank.accountNo", v)} />
-            <Field label="IFSC" value={form.bank?.ifsc} onChange={(v) => set("bank.ifsc", v.toUpperCase())} maxLength={11} />
+            <Field kind="digits" label="Account number" value={form.bank?.accountNo} onChange={(v) => set("bank.accountNo", v)} />
+            <Field kind="upper" expect="11 characters" label="IFSC" value={form.bank?.ifsc} onChange={(v) => set("bank.ifsc", v.toUpperCase())} maxLength={11} />
             <Select
               label="Transfer mode"
               value={form.bank?.transferMode || "NEFT"}
@@ -533,19 +564,18 @@ function RegistrationsTab({ form, set }) {
             <input
               value={form.registrations?.[r.key]?.number || ""}
               onChange={(e) => set(`registrations.${r.key}.number`, e.target.value)}
-              placeholder="Not applicable"
               className="w-full rounded-md border border-slate-300 px-3 py-2 font-mono text-sm tracking-wide text-slate-800 outline-none focus:border-navy focus:ring-2 focus:ring-navy/15"
             />
             {r.expiry ? (
-              <label className="flex items-center gap-2 text-xs text-slate-500">
-                Valid till
-                <input
-                  type="date"
-                  value={form.registrations?.[r.key]?.validTill || ""}
-                  onChange={(e) => set(`registrations.${r.key}.validTill`, e.target.value)}
-                  className="rounded-md border border-slate-300 px-2 py-1.5 text-sm text-slate-800 outline-none focus:border-navy"
-                />
-              </label>
+              <div className="flex items-center gap-2 text-xs text-slate-500">
+                <span>Valid till</span>
+                <div className="w-44">
+                  <DatePicker
+                    value={form.registrations?.[r.key]?.validTill || ""}
+                    onChange={(v) => set(`registrations.${r.key}.validTill`, v)}
+                  />
+                </div>
+              </div>
             ) : (
               <span className="hidden sm:block sm:w-40" />
             )}
@@ -563,15 +593,9 @@ function PayrollTab({ form, set }) {
     <div className="grid gap-5 lg:grid-cols-2">
       <Card title="Wage period and pay day">
         <Grid>
-          <Select label="Wage period starts on" value={String(p.wagePeriodFrom ?? 1)} onChange={(v) => set("payroll.wagePeriodFrom", Number(v))} options={days} />
-          <Select label="Wage period ends on" value={String(p.wagePeriodTo ?? 30)} onChange={(v) => set("payroll.wagePeriodTo", Number(v))} options={days} />
+          <Field label="Wage period starts on" value={`${p.wagePeriodFrom ?? 1}`} disabled hint="Set by the company contract" />
+          <Field label="Wage period ends on" value={`${p.wagePeriodTo ?? 30}`} disabled hint="Set by the company contract" />
           <Select label="Salary credited on" value={String(p.salaryDate ?? 7)} onChange={(v) => set("payroll.salaryDate", Number(v))} options={days} />
-          <Select
-            label="Weekly off"
-            value={p.weeklyOff || "Sunday"}
-            onChange={(v) => set("payroll.weeklyOff", v)}
-            options={["Sunday", "Saturday and Sunday", "Alternate Saturdays", "Rotational"]}
-          />
           <Field
             label="Paid holidays per year"
             type="number"
@@ -712,7 +736,7 @@ function AuthorizationTab({ form, set }) {
         </Grid>
       </Card>
 
-      <Card title="HR / payroll coordinator" desc="Ashwija's day-to-day point of contact.">
+      <Card title="HR / payroll coordinator" desc="PayNexa's day-to-day point of contact.">
         <Grid>
           <Field label="Name" value={a.hrName} onChange={(v) => set("authorization.hrName", v)} />
           <Field label="Phone" value={a.hrPhone} onChange={(v) => set("authorization.hrPhone", v)} maxLength={10} />

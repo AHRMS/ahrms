@@ -7,7 +7,7 @@ import {
   IndianRupee, Eraser, Upload, Download, X, FileSpreadsheet, Loader2,
 } from "lucide-react";
 import { attendanceApi, errorText } from "../lib/api";
-import { Button, Pill } from "../components/ui";
+import { Button, Pill, Overlay, MonthPicker } from "../components/ui";
 
 const STATUS = {
   P:  { label: "Present",    cell: "bg-emerald-500 text-white",   dot: "bg-emerald-500" },
@@ -22,7 +22,19 @@ const MONTHS = [
   "January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December",
 ];
-const TODAY = new Date().toISOString().slice(0, 10);
+// local calendar date, not UTC
+const TODAY = (() => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+})();
+
+// Why a day can't take this status, or null if it can.
+// Before joining: nothing. Future days: paid leave only.
+function blockReason(emp, date, status) {
+  if (emp.doj && date < emp.doj) return "Before the joining date, attendance can't be marked";
+  if (date > TODAY && status !== "PL") return "Future days take leave applications only";
+  return null;
+}
 const money = (n) => `₹${Math.round(n || 0).toLocaleString("en-IN")}`;
 const initials = (name) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
@@ -36,6 +48,8 @@ export default function Attendance() {
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [brush, setBrush] = useState("P");
+  const [leaveType, setLeaveType] = useState("CL");
+  const [askLeave, setAskLeave] = useState(false);
   const painting = useRef(false);
 
   useEffect(() => {
@@ -72,17 +86,7 @@ export default function Attendance() {
               : "All clients — every company's muster for the month, in one place."}
           </p>
         </div>
-        <div className="flex items-center overflow-hidden rounded-lg border border-slate-300 bg-white shadow-sm">
-          <button onClick={() => shiftMonth(-1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronLeft size={16} />
-          </button>
-          <span className="min-w-40 px-3 text-center text-sm font-semibold text-navy">
-            {MONTHS[month - 1]} {year}
-          </span>
-          <button onClick={() => shiftMonth(1)} className="px-2.5 py-2 text-slate-500 transition hover:bg-slate-50 hover:text-navy">
-            <ChevronRight size={16} />
-          </button>
-        </div>
+        <MonthPicker year={year} month={month} onChange={(y, m) => { setYear(y); setMonth(m); }} />
       </div>
 
       {/* shared brush toolbar */}
@@ -94,7 +98,7 @@ export default function Attendance() {
             return (
               <button
                 key={code}
-                onClick={() => setBrush(code)}
+                onClick={() => (code === "PL" ? setAskLeave(true) : setBrush(code))}
                 className={`flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold transition ${
                   active
                     ? `${STATUS[code].cell} shadow-sm ring-2 ring-offset-1 ring-navy/30`
@@ -126,6 +130,13 @@ export default function Attendance() {
         </div>
       </div>
 
+      {askLeave && (
+        <LeaveTypeAsk
+          onPick={(t) => { setLeaveType(t); setBrush("PL"); setAskLeave(false); }}
+          onClose={() => setAskLeave(false)}
+        />
+      )}
+
       {boards.length === 0 ? (
         <Empty icon={Building2} title="No companies with employees yet"
           sub="Add a company and complete a joining to start marking attendance." />
@@ -138,6 +149,7 @@ export default function Attendance() {
             year={year}
             month={month}
             brush={brush}
+            leaveType={leaveType}
             painting={painting}
             solo={!!companyId}
           />
@@ -149,7 +161,7 @@ export default function Attendance() {
 
 /* ------------------------------------------------------ one company board */
 
-function CompanyBoard({ companyId, companyName, year, month, brush, painting, solo }) {
+function CompanyBoard({ companyId, companyName, year, month, brush, leaveType, painting, solo }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -234,6 +246,11 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
       return;
     }
 
+    const why = blockReason(emp, date, brush);
+    if (why) {
+      toast.error(why);
+      return;
+    }
     if (emp.marks[date] === brush) return;
     applyLocal((d) => {
       const e = d.employees.find((x) => x.id === emp.id);
@@ -241,7 +258,7 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
       recomputeRow(e);
     });
     try {
-      await attendanceApi.mark(companyId, [{ employeeId: emp.id, date, status: brush }]);
+      await attendanceApi.mark(companyId, [{ employeeId: emp.id, date, status: brush, leaveType }]);
     } catch (e) {
       toast.error(errorText(e));
       load();
@@ -271,10 +288,15 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
       return;
     }
 
-    const cells = targets.map((e) => ({ employeeId: e.id, date, status: brush }));
+    const open = targets.filter((e) => !blockReason(e, date, brush));
+    if (!open.length) {
+      toast.error(blockReason(targets[0], date, brush) || "Not allowed on this date");
+      return;
+    }
+    const cells = open.map((e) => ({ employeeId: e.id, date, status: brush, leaveType }));
     applyLocal((d) => {
       d.employees.forEach((e) => {
-        if (e.locked) return;
+        if (e.locked || blockReason(e, date, brush)) return;
         e.marks = { ...e.marks, [date]: brush };
         recomputeRow(e);
       });
@@ -301,10 +323,15 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
       return;
     }
 
-    const cells = data.days.map((d) => ({ employeeId: emp.id, date: d.date, status: brush }));
+    const openDays = data.days.filter((day) => !blockReason(emp, day.date, brush));
+    if (!openDays.length) {
+      toast.error("No open days in this row for that status");
+      return;
+    }
+    const cells = openDays.map((day) => ({ employeeId: emp.id, date: day.date, status: brush, leaveType }));
     applyLocal((d) => {
       const e = d.employees.find((x) => x.id === emp.id);
-      data.days.forEach((day) => (e.marks[day.date] = brush));
+      openDays.forEach((day) => (e.marks[day.date] = brush));
       e.marks = { ...e.marks };
       recomputeRow(e);
     });
@@ -438,10 +465,16 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
           <Button variant="ghost" size="sm" onClick={clearAll} disabled={busy || locked}>
             <Eraser size={14} /> Clear all
           </Button>
-          <Button variant={locked ? "subtle" : "accent"} size="sm" onClick={toggleLock} disabled={busy}>
-            {locked ? <Unlock size={14} /> : <Lock size={14} />}
-            {locked ? "Reopen" : "Finalise"}
-          </Button>
+          {data?.salaryPaid ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+              <Lock size={13} /> Salary paid · locked
+            </span>
+          ) : (
+            <Button variant={locked ? "subtle" : "accent"} size="sm" onClick={toggleLock} disabled={busy}>
+              {locked ? <Unlock size={14} /> : <Lock size={14} />}
+              {locked ? "Reopen" : "Finalise"}
+            </Button>
+          )}
         </div>
       </div>
 
@@ -523,9 +556,9 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
                         onMouseEnter={() => painting.current && paintCell(emp, d.date)}
                         className={`border-b border-r border-slate-50 p-0.5 text-center ${isToday ? "bg-amber/5" : ""} ${emp.locked || locked ? "cursor-not-allowed" : "cursor-pointer"}`}
                       >
-                        <div className={`mx-auto grid h-7 w-7 select-none place-items-center rounded-md text-[11px] font-bold transition ${
+                        <div className={`mx-auto grid h-8 w-8 select-none place-items-center rounded-lg text-xs font-bold transition sm:h-9 sm:w-9 ${
                           s ? STATUS[s].cell : d.isWeekend ? "bg-slate-50 text-slate-300" : "bg-slate-50/60 text-transparent hover:bg-navy/10 hover:text-navy/40"
-                        } ${emp.locked || locked ? "opacity-70" : ""}`}>
+                        } ${emp.locked || locked ? "opacity-70" : blockReason(emp, d.date, brush) ? "opacity-40" : ""}`}>
                           {s || "·"}
                         </div>
                       </td>
@@ -574,8 +607,7 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
         </div>
       )}
       {importOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 p-4" onClick={() => !importing && setImportOpen(false)}>
-          <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-y-auto rounded-2xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        <Overlay onClose={() => !importing && setImportOpen(false)} panelClassName="max-h-[90vh] w-full overflow-y-auto rounded-t-2xl sm:max-w-md sm:rounded-2xl">
             <header className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
               <h2 className="flex items-center gap-2 text-sm font-semibold text-navy">
                 <Upload size={16} /> Import attendance — {companyName}
@@ -621,8 +653,7 @@ function CompanyBoard({ companyId, companyName, year, month, brush, painting, so
                 Finalised employees are skipped. Existing marks for a day are overwritten by the file.
               </p>
             </div>
-          </div>
-        </div>
+        </Overlay>
       )}
     </section>
   );
@@ -637,5 +668,32 @@ function Empty({ icon: Icon, title, sub }) {
       <p className="text-sm font-medium text-slate-700">{title}</p>
       <p className="mt-1 text-xs text-slate-400">{sub}</p>
     </div>
+  );
+}
+
+function LeaveTypeAsk({ onPick, onClose }) {
+  const types = [
+    ["CL", "Casual leave"], ["SL", "Sick leave"], ["EL", "Earned leave"], ["ML", "Maternity leave"],
+  ];
+  return (
+    <Overlay onClose={onClose} panelClassName="w-full rounded-t-2xl p-5 sm:max-w-sm sm:rounded-2xl">
+        <div className="flex items-center justify-between">
+          <h3 className="text-base font-semibold text-navy">Which leave type?</h3>
+          <button onClick={onClose} className="text-slate-400 hover:text-navy"><X size={16} /></button>
+        </div>
+        <p className="mt-1 text-xs text-slate-500">It will also be recorded on the Leaves page.</p>
+        <div className="mt-4 grid grid-cols-2 gap-2">
+          {types.map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => onPick(k)}
+              className="rounded-lg border border-slate-200 px-3 py-2.5 text-left text-sm font-semibold text-navy transition hover:border-navy hover:bg-slate-50"
+            >
+              {k}
+              <span className="block text-xs font-normal text-slate-500">{label}</span>
+            </button>
+          ))}
+        </div>
+    </Overlay>
   );
 }

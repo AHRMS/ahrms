@@ -139,46 +139,6 @@ export default function Joining() {
         </div>
       )}
 
-      {/* pipeline — the signature of this page */}
-      <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
-        <div className="grid grid-cols-2 divide-slate-200 sm:grid-cols-3 sm:divide-x lg:grid-cols-5">
-          {STAGES.map((s, i) => {
-            const count = stageCounts[s.id] || 0;
-            const active = stageFilter === s.id;
-            return (
-              <button
-                key={s.id}
-                onClick={() => setStageFilter(active ? "all" : s.id)}
-                className={`group relative px-5 py-4 text-left transition ${
-                  active ? "bg-navy/5" : "hover:bg-slate-50"
-                }`}
-              >
-                <div className="flex items-baseline gap-2">
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {String(i + 1).padStart(2, "0")}
-                  </span>
-                  <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                    {s.short}
-                  </span>
-                </div>
-                <div
-                  className={`mt-1 text-2xl font-semibold tabular-nums ${
-                    count ? "text-navy" : "text-slate-300"
-                  }`}
-                >
-                  {loading ? "—" : count}
-                </div>
-                <span
-                  className={`absolute inset-x-0 bottom-0 h-0.5 transition ${
-                    active ? "bg-amber" : "bg-transparent"
-                  }`}
-                />
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-56 flex-1">
           <Search
@@ -192,11 +152,6 @@ export default function Joining() {
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm shadow-sm outline-none focus:border-navy focus:ring-2 focus:ring-navy/15"
           />
         </div>
-        {stageFilter !== "all" && (
-          <Button variant="ghost" size="sm" onClick={() => setStageFilter("all")}>
-            Clear stage filter
-          </Button>
-        )}
         {stalled > 0 && (
           <Pill tone="amber">
             <Clock size={12} /> {stalled} open more than a week

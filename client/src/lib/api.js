@@ -3,9 +3,43 @@ import axios from "axios";
 const BASE = import.meta.env.VITE_API_URL || "http://localhost:5000";
 const TOKEN_KEY = "ahrms_token";
 
-export const getToken = () => localStorage.getItem(TOKEN_KEY);
-export const setToken = (t) => localStorage.setItem(TOKEN_KEY, t);
-export const clearToken = () => localStorage.removeItem(TOKEN_KEY);
+// Remember Me: true keeps the login after the browser closes (localStorage),
+// false keeps it only for this browser session (sessionStorage).
+let keepAcrossRestarts = true;
+export const setRememberSession = (remember) => {
+  keepAcrossRestarts = !!remember;
+};
+
+export const getToken = () => {
+  try {
+    return localStorage.getItem(TOKEN_KEY) || sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const setToken = (t) => {
+  try {
+    if (keepAcrossRestarts) {
+      localStorage.setItem(TOKEN_KEY, t);
+      sessionStorage.removeItem(TOKEN_KEY);
+    } else {
+      sessionStorage.setItem(TOKEN_KEY, t);
+      localStorage.removeItem(TOKEN_KEY);
+    }
+  } catch {
+    /* storage blocked: the user will simply need to sign in again */
+  }
+};
+
+export const clearToken = () => {
+  try {
+    localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+};
 
 export const api = axios.create({ baseURL: `${BASE}/api` });
 
@@ -50,6 +84,10 @@ export const authApi = {
   me: () => api.get("/auth/me").then((r) => r.data),
   changePassword: (currentPassword, newPassword) =>
     api.post("/auth/change-password", { currentPassword, newPassword }).then((r) => r.data),
+  sendPasswordOtp: (userName) =>
+    api.post("/auth/password-otp/send", { email: userName }).then((r) => r.data),
+  resetPasswordWithOtp: (userName, otp, newPassword) =>
+    api.post("/auth/password-otp/reset", { email: userName, otp, newPassword }).then((r) => r.data),
 };
 
 export const companyApi = {
