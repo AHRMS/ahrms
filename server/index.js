@@ -23,9 +23,10 @@ const app = express();
 // app.use(cors());
 
   const allowedOrigins = [
-  "https://ahrms-1.onrender.com",
+  process.env.CLIENT_URL,
   "http://localhost:5173",
-];
+].filter(Boolean);
+
 app.use(
   cors({
     origin: allowedOrigins,
