@@ -12,7 +12,14 @@ function getTransporter() {
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
   if (!user || !pass) return null;
-  transporter = nodemailer.createTransport({ service: "gmail", auth: { user, pass } });
+  transporter = nodemailer.createTransport({
+  host: "smtp.gmail.com",
+  port: 587,
+  secure: false,
+  requireTLS: true,
+  auth: { user, pass },
+  connectionTimeout: 15000,
+});
   return transporter;
 }
 
